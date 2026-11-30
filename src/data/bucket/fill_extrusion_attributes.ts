@@ -10,7 +10,7 @@ export const centroidAttributes: StructArrayLayout = createLayout([
 ], 4);
 
 export const anchorElevationAttributes: StructArrayLayout = createLayout([
-    {name: 'a_anchor_elevation', components: 1, type: 'Float32'}
+    {name: 'a_anchor_elevation', components: 2, type: 'Float32'}
 ], 4);
 
 export default layout;

@@ -15,7 +15,7 @@ layout(location = 1) in ivec4 a_normal_ed;
 
 #ifdef TERRAIN3D
     // The ground under the building, worked out once on the CPU: see FillExtrusionBucket.updateAnchorElevations.
-    layout(location = 2) in float a_anchor_elevation;
+    layout(location = 2) in vec2 a_anchor_elevation;
 #endif
 
 #ifdef GLOBE
@@ -77,7 +77,7 @@ void main() {
 
     #ifdef TERRAIN3D
 	    // Raise the "ceiling" of elements by the elevation of the centroid, in meters.
-        float height_terrain3d_offset = a_anchor_elevation;
+        float height_terrain3d_offset = a_anchor_elevation.x;
         // To avoid having buildings "hang above a slope", create a "basement"
         // by lowering the "floor" of ground-level (and below) elements.
         // This is in addition to the elevation of the centroid, in meters.
@@ -88,8 +88,13 @@ void main() {
     #endif
     // Sub-terranian "floors and ceilings" are clamped to ground-level.
     // 3D Terrain offsets, if applicable, are applied on the result.
+    bool grounded = base <= 0.0;
     base = max(0.0, base) + base_terrain3d_offset;
     height = max(0.0, height) + height_terrain3d_offset;
+    #ifdef TERRAIN3D
+        // A building standing on a slope clears the highest ground under it, however short it is tagged.
+        if (grounded) height = max(height, a_anchor_elevation.y + GROUND_CLEARANCE);
+    #endif
 
     float t = float(a_normal_ed.x & 1);
     float elevation = t > 0.0 ? height : base;

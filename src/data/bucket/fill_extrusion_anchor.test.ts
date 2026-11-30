@@ -36,11 +36,11 @@ describe('anchorElevation', () => {
     const slope = (x: number, y: number) => x + 2 * y;
 
     test('is the ground at the anchor for a building within a grid cell', () => {
-        expect(anchorElevation(1000, 496, slope)).toBe(1000 + 2 * 496);
+        expect(anchorElevation(1000, 496, slope)).toEqual([1000 + 2 * 496, 1000 + 2 * 496]);
     });
 
-    test('is the lowest ground over the anchor\'s reach', () => {
-        // Reaches of 128 and 32 around (1000, 496): lowest at the north-west corner.
-        expect(anchorElevation(1004, 498, slope)).toBe(1000 - 128 + 2 * (496 - 32));
+    test('is the lowest and highest ground over the anchor\'s reach', () => {
+        // Reaches of 128 and 32 around (1000, 496): lowest at the north-west corner, highest at the south-east.
+        expect(anchorElevation(1004, 498, slope)).toEqual([1000 - 128 + 2 * (496 - 32), 1000 + 128 + 2 * (496 + 32)]);
     });
 });

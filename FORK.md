@@ -68,7 +68,7 @@ Render tests that differ from upstream's expected images because of fork behavio
 | Drape beneath | `MapOptions.drapeBeneath` (bool, default false) | `763f20689`, `4a3ef5414` |
 | Terrain worker | none public (`WorkerPool.acquireTerrain`, `Dispatcher.getTerrainActor`) | `d77e044c2`, `ef22fff32` (`709b68c21`, `79f332311` superseded) |
 | Per-frame elevation-range cache | internal `Terrain.beginFrame` | `6278321dc` (part) |
-| Building ground elevation buffer, tile-agreed anchor | internal attribute `a_anchor_elevation` replaces `a_centroid` | `43e498a61` |
+| Building ground elevation buffer, tile-agreed anchor | internal attribute `a_anchor_elevation` replaces `a_centroid`; read off the drawn terrain; grounded roofs clear the highest ground | `43e498a61`, terrain.3 |
 | Anchors kept on the GPU | `FillExtrusionBucket.centroidVertexBuffer` | `75f89a5c9` |
 | 3D depth range for custom layers | `CustomRenderMethodInput.depthRangeFor3D: [number, number]` | sync to v6.19.0 |
 | Whole depth range under terrain | none public; `FrameRenderContext.setDepthRangeFor3D(null)` | this release |
@@ -1194,32 +1194,56 @@ The bucket's `centroidVertexArray` now holds **terrain anchors** instead of vert
    - The anchor is stored as `Int16` `(floor(x), floor(y))` in `centroidVertexArray`, once per vertex of the
      polygon.
 
-3. **Elevation at the anchor (main thread).** `anchorElevation(x, y, elevationAt)`:
+3. **Ground at the anchor (main thread).** `anchorElevation(x, y, elevationAt)` returns `[lowest, highest]`:
    - Compute `px = floor(x/8)*8`, `py = floor(y/8)*8`, and the codes `cx = x-px`, `cy = y-py`.
    - Compute the reaches: `rx = cx < 0.5 ? 0 : 8 * 2^cx`, and the same for `ry`.
-   - The result is `min(elevationAt(px,py))`. If `rx || ry`, it also takes the min over the four corners
-     `(px±rx, py±ry)`. That is up to 5 samples.
-   - `elevationAt` is `Terrain.getTileElevationReader(tileID)`. The reader uses the one DEM source tile the tile
-     is drawn with (`getSourceTile(tileID, true)`) and that tile's DEM matrix (`_getDEMTileMatrix`). It maps tile
-     units to DEM pixels as `x*matrix[0]*dim + matrix[12]*dim + DEM_CELL_CENTER_OFFSET`, and the same for y with
-     `[5]`/`[13]`. It reads `dem.sampleBilinearClamped(...) * exaggeration`. Clamping is to
-     `[-1, dim - 1e-3]`, which matches the GPU texture's `CLAMP_TO_EDGE` in the shader's `get_elevation`.
-   - The reader returns `null` while no DEM is loaded. In that case the reader used is `() => 0`.
+   - Sample `elevationAt(px,py)`. If `rx || ry`, also sample the four corners `(px±rx, py±ry)`. That is up to 5
+     samples; the result is their min and their max.
+   - `elevationAt` reads **the terrain as it is drawn**: `TerrainCoverage.tileReader(tileID)`, falling back to
+     `Terrain.getTileElevationReader(tileID)` (and then to `() => 0`) where no drawn terrain tile has DEM data.
+   - `tileReader` lists the coverage index's drawn terrain tiles (`TerrainCoverageIndex.tiles`, each with
+     `wrap, z, x, y` and a `dem` id of `${wrap}/${z}/${x}/${y}@${demTile.uid}:${demTile.demRevision}`, or `@-`
+     without DEM data) that overlap the bucket's tile widened by an eighth of a tile on each side (the furthest
+     an anchor's reach can sample). It sorts them deepest first. A sample converts the tile point to world
+     coordinates `((x*EXTENT + px) / (EXTENT*2^z), …)`, takes the first listed tile containing it and reads its
+     coverage sampler (the same DEM tile and cell placement the terrain mesh is drawn with) times exaggeration;
+     a containing tile without DEM data, or none, gives undefined, and the fallback is read.
+   - Why: the bucket's own tile is usually overscaled (z14 data drawn at z18). `getSourceTile` maps it to a DEM
+     zoom from its `overscaledZ`, which is a DEM tile the terrain never loads, then walks down to whatever
+     ancestor is loaded, often z5. Ground from a z5 DEM can be tens of metres off the drawn surface, which left
+     whole buildings under the terrain until some other view loaded a nearer ancestor.
+     A Native port must read the DEM tiles the terrain is drawn with in the same way, not the bucket tile's own.
+   - The fallback reader uses the one DEM source tile the tile maps to (`getSourceTile(tileID, true)`) and that
+     tile's DEM matrix (`_getDEMTileMatrix`). It maps tile units to DEM pixels as
+     `x*matrix[0]*dim + matrix[12]*dim + DEM_CELL_CENTER_OFFSET`, and the same for y with `[5]`/`[13]`, and reads
+     `dem.sampleBilinearClamped(...) * exaggeration`.
 
-4. **Caching.** `updateAnchorElevations(context, key, reader)` recomputes only when `key` changes. The key is
-   ``${sourceTile.uid}:${sourceTile.demRevision}:${exaggeration}``, where `sourceTile =
-   getTerrainData(tileID).tile`. Consecutive vertices that share an anchor reuse the last value. The result is
-   written into a `StructArrayLayout1f4` (`a_anchor_elevation`, Float32 ×1) and uploaded as a dynamic vertex
-   buffer, through `updateData` on later updates. `Tile.demRevision` is incremented each time the DEM texture is
-   uploaded afresh (the `needsTerrainPrepare` branch in `Terrain.getTerrainData`). That covers DEM reloads and
-   in-place edits.
+4. **Caching.** `Terrain.getAnchorElevations(bucket, tileID)` returns the buffer at once while the coverage index
+   object is the one it was last checked against (`bucket.anchorElevationIndex`). The index is rebuilt after
+   every terrain-source data event and every change of the renderable terrain tiles. Otherwise it builds the key
+   ``${tileReader.signature}|${sourceTile.uid}:${sourceTile.demRevision}:${exaggeration}`` (signature: the
+   overlapping tiles' `dem` ids joined by commas; `sourceTile = getTerrainData(tileID).tile`) and
+   `updateAnchorElevations(context, key, reader)` recomputes only when it changed. So a bucket is recomputed
+   only when the drawn terrain under it, or its fallback DEM, changes. Consecutive vertices that share an anchor
+   reuse the last value. The result is written into a `StructArrayLayout2f8` (`a_anchor_elevation`, Float32 ×2:
+   lowest, highest) and uploaded as a dynamic vertex buffer, through `updateData` on later updates.
+   `Tile.demRevision` is incremented each time the DEM texture is uploaded afresh (the `needsTerrainPrepare`
+   branch in `Terrain.getTerrainData`). That covers DEM reloads and in-place edits.
 
 5. **Shader.**
    - `fill_extrusion.vertex.glsl` and `fill_extrusion_pattern.vertex.glsl`, under `#ifdef TERRAIN3D`, replace
-     `layout(location = 2) in vec2 a_centroid` with `layout(location = 2) in float a_anchor_elevation`.
-   - `get_elevation(a_centroid)` becomes `height_terrain3d_offset = a_anchor_elevation`.
+     `layout(location = 2) in vec2 a_centroid` with `layout(location = 2) in vec2 a_anchor_elevation`.
+   - `get_elevation(a_centroid)` becomes `height_terrain3d_offset = a_anchor_elevation.x` (the lowest ground).
    - The unchanged upstream logic follows: `base_terrain3d_offset = height_terrain3d_offset - (base > 0 ? 0 :
      10)`, a 10 m "basement".
+   - **Grounded roofs clear the slope.** For a feature whose `base <= 0` (tested before `base` is offset), after
+     `height = max(0, height) + height_terrain3d_offset`: `height = max(height, a_anchor_elevation.y +
+     GROUND_CLEARANCE)`. `GROUND_CLEARANCE` is `2.0` m, a `#define` in `_prelude.vertex.glsl`. A building that
+     is untagged or tagged too short for the slope it stands on still stands clear of the highest ground under
+     it; a raised part (`base > 0`) is left alone. The vertical gradient and the shading's wall coordinates
+     (`gradient_base`, `gradient_height`, `v_wall`) still use the feature's own height.
+   - `fill_extrusion_depth.vertex.glsl` (the shading's sun and overhead passes) declares the same `vec2` and
+     raises a grounded top vertex the same way, so shadows match the drawn roof.
    - `draw_fill_extrusion.ts` passes `painter.style.map.terrain?.getAnchorElevations(bucket, coord)` as the
      dynamic buffer instead of `bucket.centroidVertexBuffer`.
    - Terrain off: no buffer is bound and `TERRAIN3D` is off.
@@ -1257,8 +1281,10 @@ fails.
   `anchorElevationArray/Buffer/Key` fields.
 - `src/data/dem_data.ts`: `sampleBilinearClamped`.
 - `src/render/terrain.ts`: `getTileElevationReader`, `getAnchorElevations`, and the `demRevision++` bump.
+- `src/render/terrain_coverage.ts`: `TerrainCoverageIndex.tiles` and `TerrainCoverage.tileReader`.
+- `src/shaders/glsl/_prelude.vertex.glsl`: `GROUND_CLEARANCE`.
 - `src/tile/tile.ts`: `demRevision`.
-- The two shaders, and `src/webgl/draw/draw_fill_extrusion.ts`.
+- The three extrusion vertex shaders (main, pattern, depth), and `src/webgl/draw/draw_fill_extrusion.ts`.
 
 Split between threads: the anchors are computed on the worker during bucket building. The elevation buffer is
 computed lazily on the main thread at draw time.
@@ -1992,7 +2018,7 @@ fragColor = vec4(color * v_color.a, v_color.a);
 ```
 Faces turned away from the light (`facing ≤ 0`) take no shadow test; they are already ambient.
 
-*Extrusion depth program* (`fill_extrusion_depth.vertex/fragment.glsl`, new). Attributes are `a_pos` (loc 0), `a_normal_ed` (loc 1) and, under `TERRAIN3D`, `a_anchor_elevation` (loc 2). It uses the paint attributes `base` and `height`. If `height < 0`, the vertex is moved off-clip, matching the "negative height hides" feature. Otherwise `elevation = (top ? max(0,height) : max(0,base)) + anchorElevation`, and `gl_Position = u_projection_matrix * vec4(a_pos, elevation, 1)`. `fill-extrusion-translate` is not applied. The fragment writes `vec4(1)`. The program has no uniforms of its own (`emptyUniforms`); the matrix comes through the projection block via `projectionOf(matrix)`.
+*Extrusion depth program* (`fill_extrusion_depth.vertex/fragment.glsl`, new). Attributes are `a_pos` (loc 0), `a_normal_ed` (loc 1) and, under `TERRAIN3D`, `a_anchor_elevation` (loc 2). It uses the paint attributes `base` and `height`. If `height < 0`, the vertex is moved off-clip, matching the "negative height hides" feature. Otherwise `elevation = (top ? max(0,height) : max(0,base)) + anchorElevation.x`, raised for a grounded top vertex to at least `anchorElevation.y + GROUND_CLEARANCE` as in the main shader, and `gl_Position = u_projection_matrix * vec4(a_pos, elevation, 1)`. `fill-extrusion-translate` is not applied. The fragment writes `vec4(1)`. The program has no uniforms of its own (`emptyUniforms`); the matrix comes through the projection block via `projectionOf(matrix)`.
 
 *Terrain on/off.* With terrain off, the ground quad is drawn in the layer stack. With terrain on, the terrain fragment shades the drape and there is no ground quad. Casters' depth uses the terrain anchor elevations. The sun floor follows the terrain height at the centre, rounded to 25 m so the key stays stable.
 

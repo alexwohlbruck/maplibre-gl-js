@@ -65,14 +65,12 @@ export function terrainAnchor(polygon: Point[][]): TerrainAnchor | null {
     return {x: snapped(x) + reach((east - west) / 2), y: snapped(y) + reach((south - north) / 2)};
 }
 
-/** The lowest ground over an anchor's reach: at its point, and at the four corners around it. */
-export function anchorElevation(x: number, y: number, elevationAt: (x: number, y: number) => number): number {
+/** The lowest and highest ground over an anchor's reach: at its point, and at the four corners around it. */
+export function anchorElevation(x: number, y: number, elevationAt: (x: number, y: number) => number): [number, number] {
     const [px, py] = [Math.floor(x / GRID) * GRID, Math.floor(y / GRID) * GRID];
     const [cx, cy] = [x - px, y - py];
     const [rx, ry] = [cx < 0.5 ? 0 : GRID * 2 ** cx, cy < 0.5 ? 0 : GRID * 2 ** cy];
-    let lowest = elevationAt(px, py);
-    if (rx || ry) {
-        lowest = Math.min(lowest, elevationAt(px + rx, py + ry), elevationAt(px - rx, py - ry), elevationAt(px + rx, py - ry), elevationAt(px - rx, py + ry));
-    }
-    return lowest;
+    const samples = [elevationAt(px, py)];
+    if (rx || ry) samples.push(elevationAt(px + rx, py + ry), elevationAt(px - rx, py - ry), elevationAt(px + rx, py - ry), elevationAt(px - rx, py + ry));
+    return [Math.min(...samples), Math.max(...samples)];
 }

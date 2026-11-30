@@ -2,7 +2,7 @@ layout(location = 0) in vec2 a_pos;
 layout(location = 1) in ivec4 a_normal_ed;
 
 #ifdef TERRAIN3D
-    layout(location = 2) in float a_anchor_elevation;
+    layout(location = 2) in vec2 a_anchor_elevation;
 #endif
 
 #pragma maplibre: define highp float base
@@ -38,11 +38,13 @@ void main() {
         return;
     }
 
+    bool top = (a_normal_ed.x & 1) > 0;
     #ifdef TERRAIN3D
-        float ground = a_anchor_elevation;
+        float ground = a_anchor_elevation.x;
+        float elevation = (top ? max(0.0, height) : max(0.0, base)) + ground;
+        if (top && base <= 0.0) elevation = max(elevation, a_anchor_elevation.y + GROUND_CLEARANCE);
     #else
-        float ground = 0.0;
+        float elevation = top ? max(0.0, height) : max(0.0, base);
     #endif
-    float elevation = ((a_normal_ed.x & 1) > 0 ? max(0.0, height) : max(0.0, base)) + ground;
     gl_Position = u_projection_matrix * vec4(a_pos, elevation, 1.0);
 }

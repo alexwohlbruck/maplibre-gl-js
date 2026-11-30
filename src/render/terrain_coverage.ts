@@ -35,8 +35,12 @@ export type TerrainSample = {
     elevation: number;
 };
 
+/** A drawn terrain tile, and the DEM data it is drawn with: `dem` changes whenever what it samples could. */
+export type CoveredTile = {wrap: number; z: number; x: number; y: number; dem: string};
+
 export type TerrainCoverageIndex = {
     zooms: number[];
+    tiles: CoveredTile[];
     samplerPerTile: Map<string, TerrainElevationSampler | null>;
     minElevation: number;
     maxElevation: number;
@@ -98,6 +102,43 @@ export class TerrainCoverage {
         return sample.demLoaded ? sample.elevation : undefined;
     }
 
+    /**
+     * The drawn terrain over a tile, in its coordinates and exaggerated, or undefined where no drawn tile has DEM data;
+     * with the drawn tiles over it and an eighth of a tile around, whose `dem` changes whenever what it reads could.
+     * Null when no terrain tile is renderable.
+     */
+    tileReader(tileID: OverscaledTileID): {signature: string; elevationAt: (x: number, y: number) => number | undefined} | null {
+        const index = this.getIndex();
+        if (!index) return null;
+        const {canonical: {z, x, y}, wrap} = tileID;
+        const size = 1 / 2 ** z;
+        const margin = size / 8;
+        const [west, north] = [x * size - margin, y * size - margin];
+        const [east, south] = [west + size + 2 * margin, north + size + 2 * margin];
+        const under: Array<CoveredTile & {sampler: TerrainElevationSampler | null}> = [];
+        for (const tile of index.tiles) {
+            const tileSize = 1 / 2 ** tile.z;
+            if (tile.wrap !== wrap || tile.x * tileSize >= east || (tile.x + 1) * tileSize <= west || tile.y * tileSize >= south || (tile.y + 1) * tileSize <= north) continue;
+            under.push({...tile, sampler: index.samplerPerTile.get(`${wrap}/${tile.z}/${tile.x}/${tile.y}`)});
+        }
+        // The deepest drawn tile at a point is the one drawn there, as in `sampleAt`.
+        under.sort((a, b) => b.z - a.z);
+        const scale = size / EXTENT;
+        return {
+            signature: under.map(tile => tile.dem).join(','),
+            elevationAt: (tileX, tileY) => {
+                const [worldX, worldY] = [x * size + tileX * scale, y * size + tileY * scale];
+                for (const tile of under) {
+                    const tiles = 2 ** tile.z;
+                    const [scaledX, scaledY] = [worldX * tiles - tile.x, worldY * tiles - tile.y];
+                    if (scaledX < 0 || scaledX >= 1 || scaledY < 0 || scaledY >= 1) continue;
+                    return tile.sampler ? tile.sampler(scaledX * EXTENT, scaledY * EXTENT, EXTENT) * this.exaggeration : undefined;
+                }
+                return undefined;
+            }
+        };
+    }
+
     /** The cached sampler of a tile's raw DEM elevation, or null when its DEM data is not loaded. */
     getSampler(tileID: OverscaledTileID): TerrainElevationSampler | null {
         const key = tileID.key;
@@ -138,6 +179,7 @@ export class TerrainCoverage {
         const {tileManager} = this;
         const zooms: number[] = [];
         const samplerPerTile = new Map<string, TerrainElevationSampler | null>();
+        const tiles: CoveredTile[] = [];
         let minElevation = 0;
         let maxElevation = 0;
 
@@ -146,15 +188,18 @@ export class TerrainCoverage {
             const {canonical, wrap} = tile.tileID;
             if (!zooms.includes(canonical.z)) zooms.push(canonical.z);
             const sampler = ownDemOnly && !tileManager.getSourceTile(tile.tileID)?.dem ? null : this.getSampler(tile.tileID);
-            samplerPerTile.set(`${wrap}/${canonical.z}/${canonical.x}/${canonical.y}`, sampler);
-            const dem = tileManager.getSourceTile(tile.tileID, true)?.dem;
+            const key = `${wrap}/${canonical.z}/${canonical.x}/${canonical.y}`;
+            samplerPerTile.set(key, sampler);
+            const sourceTile = tileManager.getSourceTile(tile.tileID, true);
+            const dem = sourceTile?.dem;
+            tiles.push({wrap, z: canonical.z, x: canonical.x, y: canonical.y, dem: `${key}@${sampler ? `${sourceTile.uid}:${sourceTile.demRevision}` : '-'}`});
             minElevation = Math.min(minElevation, (dem?.min ?? 0) * this.exaggeration);
             maxElevation = Math.max(maxElevation, (dem?.max ?? 0) * this.exaggeration);
         }
 
         if (samplerPerTile.size === 0) return null;
         zooms.sort((a, b) => b - a);
-        return {zooms, samplerPerTile, minElevation: minElevation - BRACKET_PADDING_M, maxElevation: maxElevation + BRACKET_PADDING_M};
+        return {zooms, tiles, samplerPerTile, minElevation: minElevation - BRACKET_PADDING_M, maxElevation: maxElevation + BRACKET_PADDING_M};
     }
 }
 

@@ -327,14 +327,23 @@ export class Terrain {
     }
 
     /**
-     * A fill-extrusion bucket's buffer of ground elevations, one a vertex, for the DEM its tile is drawn with now.
-     * For whatever draws the bucket, a custom layer included.
+     * A fill-extrusion bucket's buffer of ground elevations, two a vertex, read off the terrain as it is drawn, and
+     * off the DEM tile the bucket's own tile maps to where none is drawn. For whatever draws the bucket, a custom
+     * layer included.
      * @internal
      */
     getAnchorElevations(bucket: FillExtrusionBucket, tileID: OverscaledTileID): VertexBuffer {
+        const index = this.coverage.getIndex();
+        if (index && bucket.anchorElevationBuffer && bucket.anchorElevationIndex === index) return bucket.anchorElevationBuffer;
         const sourceTile = this.getTerrainData(tileID).tile;
-        const key = `${sourceTile?.uid}:${sourceTile?.demRevision}:${this.exaggeration}`;
-        return bucket.updateAnchorElevations(this.painter.context, key, () => this.getTileElevationReader(tileID) ?? (() => 0));
+        const drawn = this.coverage.tileReader(tileID);
+        const key = `${drawn?.signature}|${sourceTile?.uid}:${sourceTile?.demRevision}:${this.exaggeration}`;
+        const buffer = bucket.updateAnchorElevations(this.painter.context, key, () => {
+            const own = this.getTileElevationReader(tileID) ?? (() => 0);
+            return drawn ? (x, y) => drawn.elevationAt(x, y) ?? own(x, y) : own;
+        });
+        bucket.anchorElevationIndex = index;
+        return buffer;
     }
 
     /**

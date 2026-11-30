@@ -666,6 +666,19 @@ declare class StructArrayLayout1ui2 extends StructArray {
   emplaceBack(v0: number): number;
   emplace(i: number, v0: number): number;
 }
+/**
+ * @internal
+ * Implementation of the StructArray layout:
+ * [0] - Float32[2]
+ *
+ */
+declare class StructArrayLayout2f8 extends StructArray {
+  uint8: Uint8Array;
+  float32: Float32Array;
+  _refreshViews(): void;
+  emplaceBack(v0: number, v1: number): number;
+  emplace(i: number, v0: number, v1: number): number;
+}
 /** @internal */
 declare class CollisionBoxStruct extends Struct {
   _structArray: CollisionBoxArray;
@@ -5424,6 +5437,221 @@ declare class Placement {
  * Mercator in, clip out: x and y in 0-1 world units and z in mercator units (metres times `perMetre`).
  */
 type Mat4 = Float64Array;
+/**
+ * @internal
+ * This class is a helper for the Terrain-class, it:
+ *
+ * - loads raster-dem tiles
+ * - manages all renderToTexture tiles.
+ * - caches previous rendered tiles.
+ * - finds all necessary renderToTexture tiles for a OverscaledTileID area
+ * - finds the corresponding raster-dem tile for OverscaledTileID
+ */
+declare class TerrainTileManager extends Evented {
+  /**
+   * tile manager for the raster-dem source.
+   */
+  tileManager: TileManager;
+  /**
+   * stores all render-to-texture tiles.
+   */
+  _tiles: {
+    [_: string]: Tile;
+  };
+  /**
+   * contains a list of tileID-keys for the current scene. (only for performance)
+   */
+  _renderableTilesKeys: string[];
+  /**
+   * For each tile, the key of its raster-dem tile and the source zoom that key was scaled to, which changes once the
+   * source has loaded its zoom range.
+   */
+  _sourceTileCache: {
+    [_: string]: {
+      zoom: number;
+      key: string;
+    };
+  };
+  /**
+   * minimum zoomlevel to render the terrain.
+   */
+  minzoom: number;
+  /**
+   * maximum zoomlevel to render the terrain.
+   */
+  maxzoom: number;
+  /**
+   * render-to-texture tileSize in scene.
+   */
+  tileSize: number;
+  /**
+   * raster-dem tiles will load for performance the actualZoom - deltaZoom zoom-level.
+   */
+  deltaZoom: number;
+  /**
+   * used to determine whether the depth framebuffer needs updating
+   */
+  _lastTilesetChange: number;
+  constructor(tileManager: TileManager);
+  destruct(): void;
+  getSource(): Source;
+  /**
+   * Load Terrain Tiles, create internal render-to-texture tiles, free GPU memory.
+   * @param projectedCamera - the camera the scene is seen with
+   * @param worldCoordinateHelper - the world mapping the camera was projected with
+   * @param terrain - the terrain
+   * @returns true when the set of renderable tiles changed
+   */
+  update(projectedCamera: ProjectedCamera, worldCoordinateHelper: WorldCoordinateHelper, terrain: Terrain): boolean;
+  /**
+   * Release the RTT objects for `tileID` (and its ancestors/descendants),
+   */
+  releaseRTT(tileID: OverscaledTileID): void;
+  /**
+   * Release the A RTT objects for all tiles.
+   */
+  releaseAllRTT(): void;
+  /**
+   * get a list of tiles, which are loaded and should be rendered in the current scene
+   * @returns the renderable tiles
+   */
+  getRenderableTiles(): Tile[];
+  /**
+   * get terrain tile by the TileID key
+   * @param id - the tile id
+   * @returns the tile
+   */
+  getTileByID(id: string): Tile;
+  /**
+   * Searches for the corresponding current renderable terrain-tiles
+   * @param tileID - the tile to look for
+   * @returns the tiles that were found
+   */
+  getTerrainCoords(tileID: OverscaledTileID, terrainTileRanges?: {
+    [zoom: string]: CanonicalTileRange;
+  }): Record<string, OverscaledTileID>;
+  /**
+   * Searches for the corresponding current renderable terrain-tiles.
+   * Includes terrain tiles that are either:
+   * - the same as the tileID
+   * - a parent of the tileID
+   * - a child of the tileID
+   * @param tileID - the tile to look for
+   * @returns the tiles that were found
+   */
+  _getTerrainCoordsForRegularTile(tileID: OverscaledTileID): Record<string, OverscaledTileID>;
+  /**
+   * Searches for the corresponding current renderable terrain-tiles.
+   * Includes terrain tiles that are within terrain tile ranges.
+   * @param tileID - the tile to look for
+   * @returns the tiles that were found
+   */
+  _getTerrainCoordsForTileRanges(tileID: OverscaledTileID, terrainTileRanges: {
+    [zoom: string]: CanonicalTileRange;
+  }): Record<string, OverscaledTileID>;
+  /**
+   * find the covering raster-dem tile
+   * @param tileID - the tile to look for
+   * @param searchForDEM - Optional parameter to search for (parent) source tiles with loaded dem.
+   * @returns the tile
+   */
+  getSourceTile(tileID: OverscaledTileID, searchForDEM?: boolean): Tile | undefined;
+  /**
+   * Whether the terrain is still waiting for DEM data for a terrain tile that has none: the source tile covering it
+   * lies within the source's zoom range and bounds, and has not failed to load.
+   * @param tileID - the terrain tile
+   * @returns false where the source will not serve DEM data for the tile
+   */
+  isStillWaitingForDEM(tileID: OverscaledTileID): boolean;
+  /**
+   * The zoom of the raster-dem tile that covers a terrain tile: `deltaZoom` below the terrain tile, kept within the
+   * source's zoom range, so a terrain tile at the source's minzoom uses the source tile at that zoom.
+   * @param tileID - the terrain tile
+   * @param source - the raster-dem source
+   * @returns the zoom, or undefined where the source has no tiles at or below the terrain tile's zoom
+   */
+  private _getSourceZoom;
+  findTileInCaches(key: string): Tile | undefined;
+  /**
+   * gets whether any tiles were loaded after a specific time. This is used to update the depth framebuffer.
+   * @param time - the time
+   * @returns true if any tiles came into view at or after the specified time
+   */
+  anyTilesAfterTime(time?: number): boolean;
+  /**
+   * Checks whether a tile is within the canonical tile ranges.
+   * @param tileID - Tile to check
+   * @param canonicalTileRanges - Canonical tile ranges
+   * @returns
+   */
+  private _isWithinTileRanges;
+}
+type TerrainElevationSampler = (x: number, y: number, extent: number) => number;
+/** A drawn terrain tile, and the DEM data it is drawn with: `dem` changes whenever what it samples could. */
+type CoveredTile = {
+  wrap: number;
+  z: number;
+  x: number;
+  y: number;
+  dem: string;
+};
+type TerrainCoverageIndex = {
+  zooms: number[];
+  tiles: CoveredTile[];
+  samplerPerTile: Map<string, TerrainElevationSampler | null>;
+  minElevation: number;
+  maxElevation: number;
+};
+/**
+ * The drawn terrain tiles' DEM data as sampled on the CPU: an index of their elevation samplers, built on first use
+ * and kept until {@link reset} (the renderable tile set changed, or the terrain source), in two views: every drawn
+ * tile's DEM data, a loaded parent's where the tile's own has not loaded, or only the tiles' own.
+ * @param tileManager - the terrain source's tiles, drawn and loaded
+ * @param exaggeration - the terrain's exaggeration, which every sampled elevation includes
+ * @param getWorldCoordinateHelper - the lng/lat to world mapping of the map's projection, mercator by default
+ */
+declare class TerrainCoverage {
+  private readonly tileManager;
+  private readonly exaggeration;
+  private readonly getWorldCoordinateHelper;
+  private _samplerCache;
+  /** undefined means not built yet; null that no terrain tile is renderable. */
+  private _index;
+  private _ownDemIndex;
+  constructor(tileManager: TerrainTileManager, exaggeration: number, getWorldCoordinateHelper?: () => WorldCoordinateHelper);
+  /** Drops the samplers and both indexes. Missing DEM data is never cached, so a later sample can retry. */
+  reset(): void;
+  /**
+   * @param ownDemOnly - whether a tile whose own DEM data has not loaded has none, though a loaded parent's is drawn
+   * in its place
+   * @returns the index, or null when no terrain tile is renderable
+   */
+  getIndex(ownDemOnly?: boolean): TerrainCoverageIndex | null;
+  /**
+   * The elevation the drawn tiles' DEM data gives at a location, in respect of exaggeration, or undefined where no
+   * drawn tile has that data.
+   */
+  sample(lnglat: LngLat, ownDemOnly?: boolean): number | undefined;
+  /**
+   * The drawn terrain over a tile, in its coordinates and exaggerated, or undefined where no drawn tile has DEM data;
+   * with the drawn tiles over it and an eighth of a tile around, whose `dem` changes whenever what it reads could.
+   * Null when no terrain tile is renderable.
+   */
+  tileReader(tileID: OverscaledTileID): {
+    signature: string;
+    elevationAt: (x: number, y: number) => number | undefined;
+  } | null;
+  /** The cached sampler of a tile's raw DEM elevation, or null when its DEM data is not loaded. */
+  getSampler(tileID: OverscaledTileID): TerrainElevationSampler | null;
+  /**
+   * A function that samples a tile's raw DEM elevation, without exaggeration, or null when the tile's DEM data is
+   * not loaded. The DEM tile is the tile's own or a loaded parent's, so the tile's coordinates are scaled and offset
+   * into it, as {@link Terrain._getDEMTileMatrix} does for the renderer; the sampler places DEM pixels at cell
+   * centres, matching `get_elevation` in the vertex shader prelude.
+   */
+  private _createElevationSampler;
+  private _build;
+}
 declare class FillExtrusionBucket implements Bucket {
   index: number;
   zoom: number;
@@ -5438,10 +5666,12 @@ declare class FillExtrusionBucket implements Bucket {
   centroidVertexArray: PosArray;
   /** The anchors on the GPU, which nothing here reads: a custom layer drawing the bucket may tell buildings apart by them. */
   centroidVertexBuffer: VertexBuffer;
-  /** Each vertex's ground elevation under 3D terrain, for the DEM named by `anchorElevationKey`. */
-  anchorElevationArray: StructArrayLayout1f4;
+  /** Each vertex's lowest and highest ground under 3D terrain, for the DEM named by `anchorElevationKey`. */
+  anchorElevationArray: StructArrayLayout2f8;
   anchorElevationBuffer: VertexBuffer;
   anchorElevationKey: string;
+  /** The terrain coverage the elevations were last checked against, so an unchanged one skips the check. */
+  anchorElevationIndex: TerrainCoverageIndex | null;
   indexArray: TriangleIndexArray;
   indexBuffer: IndexBuffer;
   hasDependencies: boolean;
@@ -8034,203 +8264,6 @@ declare class Texture {
   destroy(): void;
 }
 /**
- * @internal
- * This class is a helper for the Terrain-class, it:
- *
- * - loads raster-dem tiles
- * - manages all renderToTexture tiles.
- * - caches previous rendered tiles.
- * - finds all necessary renderToTexture tiles for a OverscaledTileID area
- * - finds the corresponding raster-dem tile for OverscaledTileID
- */
-declare class TerrainTileManager extends Evented {
-  /**
-   * tile manager for the raster-dem source.
-   */
-  tileManager: TileManager;
-  /**
-   * stores all render-to-texture tiles.
-   */
-  _tiles: {
-    [_: string]: Tile;
-  };
-  /**
-   * contains a list of tileID-keys for the current scene. (only for performance)
-   */
-  _renderableTilesKeys: string[];
-  /**
-   * For each tile, the key of its raster-dem tile and the source zoom that key was scaled to, which changes once the
-   * source has loaded its zoom range.
-   */
-  _sourceTileCache: {
-    [_: string]: {
-      zoom: number;
-      key: string;
-    };
-  };
-  /**
-   * minimum zoomlevel to render the terrain.
-   */
-  minzoom: number;
-  /**
-   * maximum zoomlevel to render the terrain.
-   */
-  maxzoom: number;
-  /**
-   * render-to-texture tileSize in scene.
-   */
-  tileSize: number;
-  /**
-   * raster-dem tiles will load for performance the actualZoom - deltaZoom zoom-level.
-   */
-  deltaZoom: number;
-  /**
-   * used to determine whether the depth framebuffer needs updating
-   */
-  _lastTilesetChange: number;
-  constructor(tileManager: TileManager);
-  destruct(): void;
-  getSource(): Source;
-  /**
-   * Load Terrain Tiles, create internal render-to-texture tiles, free GPU memory.
-   * @param projectedCamera - the camera the scene is seen with
-   * @param worldCoordinateHelper - the world mapping the camera was projected with
-   * @param terrain - the terrain
-   * @returns true when the set of renderable tiles changed
-   */
-  update(projectedCamera: ProjectedCamera, worldCoordinateHelper: WorldCoordinateHelper, terrain: Terrain): boolean;
-  /**
-   * Release the RTT objects for `tileID` (and its ancestors/descendants),
-   */
-  releaseRTT(tileID: OverscaledTileID): void;
-  /**
-   * Release the A RTT objects for all tiles.
-   */
-  releaseAllRTT(): void;
-  /**
-   * get a list of tiles, which are loaded and should be rendered in the current scene
-   * @returns the renderable tiles
-   */
-  getRenderableTiles(): Tile[];
-  /**
-   * get terrain tile by the TileID key
-   * @param id - the tile id
-   * @returns the tile
-   */
-  getTileByID(id: string): Tile;
-  /**
-   * Searches for the corresponding current renderable terrain-tiles
-   * @param tileID - the tile to look for
-   * @returns the tiles that were found
-   */
-  getTerrainCoords(tileID: OverscaledTileID, terrainTileRanges?: {
-    [zoom: string]: CanonicalTileRange;
-  }): Record<string, OverscaledTileID>;
-  /**
-   * Searches for the corresponding current renderable terrain-tiles.
-   * Includes terrain tiles that are either:
-   * - the same as the tileID
-   * - a parent of the tileID
-   * - a child of the tileID
-   * @param tileID - the tile to look for
-   * @returns the tiles that were found
-   */
-  _getTerrainCoordsForRegularTile(tileID: OverscaledTileID): Record<string, OverscaledTileID>;
-  /**
-   * Searches for the corresponding current renderable terrain-tiles.
-   * Includes terrain tiles that are within terrain tile ranges.
-   * @param tileID - the tile to look for
-   * @returns the tiles that were found
-   */
-  _getTerrainCoordsForTileRanges(tileID: OverscaledTileID, terrainTileRanges: {
-    [zoom: string]: CanonicalTileRange;
-  }): Record<string, OverscaledTileID>;
-  /**
-   * find the covering raster-dem tile
-   * @param tileID - the tile to look for
-   * @param searchForDEM - Optional parameter to search for (parent) source tiles with loaded dem.
-   * @returns the tile
-   */
-  getSourceTile(tileID: OverscaledTileID, searchForDEM?: boolean): Tile | undefined;
-  /**
-   * Whether the terrain is still waiting for DEM data for a terrain tile that has none: the source tile covering it
-   * lies within the source's zoom range and bounds, and has not failed to load.
-   * @param tileID - the terrain tile
-   * @returns false where the source will not serve DEM data for the tile
-   */
-  isStillWaitingForDEM(tileID: OverscaledTileID): boolean;
-  /**
-   * The zoom of the raster-dem tile that covers a terrain tile: `deltaZoom` below the terrain tile, kept within the
-   * source's zoom range, so a terrain tile at the source's minzoom uses the source tile at that zoom.
-   * @param tileID - the terrain tile
-   * @param source - the raster-dem source
-   * @returns the zoom, or undefined where the source has no tiles at or below the terrain tile's zoom
-   */
-  private _getSourceZoom;
-  findTileInCaches(key: string): Tile | undefined;
-  /**
-   * gets whether any tiles were loaded after a specific time. This is used to update the depth framebuffer.
-   * @param time - the time
-   * @returns true if any tiles came into view at or after the specified time
-   */
-  anyTilesAfterTime(time?: number): boolean;
-  /**
-   * Checks whether a tile is within the canonical tile ranges.
-   * @param tileID - Tile to check
-   * @param canonicalTileRanges - Canonical tile ranges
-   * @returns
-   */
-  private _isWithinTileRanges;
-}
-type TerrainElevationSampler = (x: number, y: number, extent: number) => number;
-type TerrainCoverageIndex = {
-  zooms: number[];
-  samplerPerTile: Map<string, TerrainElevationSampler | null>;
-  minElevation: number;
-  maxElevation: number;
-};
-/**
- * The drawn terrain tiles' DEM data as sampled on the CPU: an index of their elevation samplers, built on first use
- * and kept until {@link reset} (the renderable tile set changed, or the terrain source), in two views: every drawn
- * tile's DEM data, a loaded parent's where the tile's own has not loaded, or only the tiles' own.
- * @param tileManager - the terrain source's tiles, drawn and loaded
- * @param exaggeration - the terrain's exaggeration, which every sampled elevation includes
- * @param getWorldCoordinateHelper - the lng/lat to world mapping of the map's projection, mercator by default
- */
-declare class TerrainCoverage {
-  private readonly tileManager;
-  private readonly exaggeration;
-  private readonly getWorldCoordinateHelper;
-  private _samplerCache;
-  /** undefined means not built yet; null that no terrain tile is renderable. */
-  private _index;
-  private _ownDemIndex;
-  constructor(tileManager: TerrainTileManager, exaggeration: number, getWorldCoordinateHelper?: () => WorldCoordinateHelper);
-  /** Drops the samplers and both indexes. Missing DEM data is never cached, so a later sample can retry. */
-  reset(): void;
-  /**
-   * @param ownDemOnly - whether a tile whose own DEM data has not loaded has none, though a loaded parent's is drawn
-   * in its place
-   * @returns the index, or null when no terrain tile is renderable
-   */
-  getIndex(ownDemOnly?: boolean): TerrainCoverageIndex | null;
-  /**
-   * The elevation the drawn tiles' DEM data gives at a location, in respect of exaggeration, or undefined where no
-   * drawn tile has that data.
-   */
-  sample(lnglat: LngLat, ownDemOnly?: boolean): number | undefined;
-  /** The cached sampler of a tile's raw DEM elevation, or null when its DEM data is not loaded. */
-  getSampler(tileID: OverscaledTileID): TerrainElevationSampler | null;
-  /**
-   * A function that samples a tile's raw DEM elevation, without exaggeration, or null when the tile's DEM data is
-   * not loaded. The DEM tile is the tile's own or a loaded parent's, so the tile's coordinates are scaled and offset
-   * into it, as {@link Terrain._getDEMTileMatrix} does for the renderer; the sampler places DEM pixels at cell
-   * centres, matching `get_elevation` in the vertex shader prelude.
-   */
-  private _createElevationSampler;
-  private _build;
-}
-/**
  * @experimental
  * A float texture for {@link CustomRenderMethodInput.renderTerrainHeightMap}, such as `RGBA32F`, which needs the
  * `EXT_color_buffer_float` extension to be drawn into. Red holds the elevation in meters, including the terrain exaggeration, alpha
@@ -8447,8 +8480,9 @@ declare class Terrain {
    */
   getTileElevationReader(tileID: OverscaledTileID): ((x: number, y: number) => number) | null;
   /**
-   * A fill-extrusion bucket's buffer of ground elevations, one a vertex, for the DEM its tile is drawn with now.
-   * For whatever draws the bucket, a custom layer included.
+   * A fill-extrusion bucket's buffer of ground elevations, two a vertex, read off the terrain as it is drawn, and
+   * off the DEM tile the bucket's own tile maps to where none is drawn. For whatever draws the bucket, a custom
+   * layer included.
    * @internal
    */
   getAnchorElevations(bucket: FillExtrusionBucket, tileID: OverscaledTileID): VertexBuffer;

@@ -1,6 +1,6 @@
 /**
 * MapLibre GL JS
-* @license 3-Clause BSD. Full text of license: https://github.com/maplibre/maplibre-gl-js/blob/v6.20.0-transit.1-terrain.1/LICENSE.txt
+* @license 3-Clause BSD. Full text of license: https://github.com/maplibre/maplibre-gl-js/blob/v6.20.0-transit.1-terrain.2/LICENSE.txt
 */
 // \0rolldown/runtime.js
 var __create = Object.create;
@@ -20717,7 +20717,7 @@ const centroidAttributes = createLayout([{
 }], 4);
 const anchorElevationAttributes = createLayout([{
 	name: "a_anchor_elevation",
-	components: 1,
+	components: 2,
 	type: "Float32"
 }], 4);
 const members$3 = layout$3.members;
@@ -20799,14 +20799,14 @@ function terrainAnchor(polygon) {
 		y: snapped(y) + reach((south - north) / 2)
 	};
 }
-/** The lowest ground over an anchor's reach: at its point, and at the four corners around it. */
+/** The lowest and highest ground over an anchor's reach: at its point, and at the four corners around it. */
 function anchorElevation(x, y, elevationAt) {
 	const [px, py] = [Math.floor(x / GRID) * GRID, Math.floor(y / GRID) * GRID];
 	const [cx, cy] = [x - px, y - py];
 	const [rx, ry] = [cx < .5 ? 0 : GRID * 2 ** cx, cy < .5 ? 0 : GRID * 2 ** cy];
-	let lowest = elevationAt(px, py);
-	if (rx || ry) lowest = Math.min(lowest, elevationAt(px + rx, py + ry), elevationAt(px - rx, py - ry), elevationAt(px + rx, py - ry), elevationAt(px - rx, py + ry));
-	return lowest;
+	const samples = [elevationAt(px, py)];
+	if (rx || ry) samples.push(elevationAt(px + rx, py + ry), elevationAt(px - rx, py - ry), elevationAt(px + rx, py - ry), elevationAt(px - rx, py + ry));
+	return [Math.min(...samples), Math.max(...samples)];
 }
 // node_modules/@mapbox/vector-tile/index.js
 /** @import {PbfReader} from 'pbf' */
@@ -21347,22 +21347,24 @@ var FillExtrusionBucket = class {
 		const anchors = this.centroidVertexArray.int16;
 		const count = this.centroidVertexArray.length;
 		if (!this.anchorElevationArray) {
-			this.anchorElevationArray = new StructArrayLayout1f4();
+			this.anchorElevationArray = new StructArrayLayout2f8();
 			this.anchorElevationArray.resize(count);
 		}
 		const elevations = this.anchorElevationArray.float32;
-		let [lastX, lastY, elevation] = [
+		let [lastX, lastY, lowest, highest] = [
 			NaN,
 			NaN,
+			0,
 			0
 		];
 		for (let i = 0; i < count; i++) {
 			const [x, y] = [anchors[i * 2], anchors[i * 2 + 1]];
 			if (x !== lastX || y !== lastY) {
-				elevation = anchorElevation(x, y, elevationAt);
+				[lowest, highest] = anchorElevation(x, y, elevationAt);
 				[lastX, lastY] = [x, y];
 			}
-			elevations[i] = elevation;
+			elevations[i * 2] = lowest;
+			elevations[i * 2 + 1] = highest;
 		}
 		if (this.anchorElevationBuffer) this.anchorElevationBuffer.updateData(this.anchorElevationArray);
 		else this.anchorElevationBuffer = context.createVertexBuffer(this.anchorElevationArray, anchorElevationAttributes.members, true);

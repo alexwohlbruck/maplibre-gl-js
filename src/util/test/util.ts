@@ -374,6 +374,7 @@ export function createCoverageIndex(height: (lng: number, lat: number) => number
     };
     return {
         zooms: [0],
+        tiles: [{wrap: 0, z: 0, x: 0, y: 0, dem: '0/0/0/0@0:0'}],
         samplerPerTile: new globalThis.Map([['0/0/0/0', sampler]]),
         minElevation: minElevation - COVERAGE_BRACKET_PADDING_M,
         maxElevation: maxElevation + COVERAGE_BRACKET_PADDING_M

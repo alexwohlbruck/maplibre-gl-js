@@ -99,6 +99,23 @@ describe('Terrain', () => {
         expect(terrain.getCoverageIndex()).not.toBeNull();
     });
 
+    test('tileReader reads the drawn terrain over a tile, not the coarse DEM its own tile falls back to', () => {
+        const {terrain} = createFlatTerrain(0);
+        const building = new OverscaledTileID(18, 0, 14, 4511, 6484);
+        const drawn = new OverscaledTileID(16, 0, 16, 4511 * 4 + 1, 6484 * 4 + 2);
+        const far = new OverscaledTileID(16, 0, 16, 0, 0);
+        const [fine, coarse] = [createDEM(() => 200), createDEM(() => 50)];
+        terrain.tileManager.getRenderableTiles = () => [{tileID: drawn} as Tile, {tileID: far} as Tile];
+        terrain.tileManager.getSourceTile = (tileID) => ({tileID, uid: tileID.canonical.z, demRevision: 1, dem: tileID.canonical.z === 16 ? fine : coarse}) as any as Tile;
+        terrain.resetElevationCache();
+
+        const reader = terrain.coverage.tileReader(building);
+        // The drawn z16 tile is the second column and third row of the building tile's sixteen.
+        expect(reader.elevationAt(EXTENT * 0.3, EXTENT * 0.6)).toBeCloseTo(200, 6);
+        expect(reader.elevationAt(EXTENT * 0.9, EXTENT * 0.1)).toBeUndefined();
+        expect(reader.signature).toBe(`0/16/${drawn.canonical.x}/${drawn.canonical.y}@16:1`);
+    });
+
     test('Calculate tile minimum and maximum elevation', () => {
         const tileID = new OverscaledTileID(5, 0, 5, 17, 11);
         const tile = new Tile(tileID, 256);

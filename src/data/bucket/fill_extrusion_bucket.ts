@@ -1,4 +1,4 @@
-import {FillExtrusionLayoutArray, PosArray, StructArrayLayout1f4} from '../array_types.g.ts';
+import {FillExtrusionLayoutArray, PosArray, StructArrayLayout2f8} from '../array_types.g.ts';
 import {members as layoutAttributes, anchorElevationAttributes, centroidAttributes} from './fill_extrusion_attributes.ts';
 import {anchorElevation, terrainAnchor} from './fill_extrusion_anchor.ts';
 import {type Segment, SegmentVector} from '../segment.ts';
@@ -35,6 +35,7 @@ import type {FeatureStates} from '../../source/source_state.ts';
 import type {ImagePosition} from '../../render/image_atlas.ts';
 import type {SubdivisionGranularitySetting} from '../../render/subdivision_granularity_settings.ts';
 import type {VectorTileLayerLike} from '@maplibre/vt-pbf';
+import type {TerrainCoverageIndex} from '../../render/terrain_coverage.ts';
 
 const FACTOR = Math.pow(2, 13);
 
@@ -74,10 +75,12 @@ export class FillExtrusionBucket implements Bucket {
     centroidVertexArray: PosArray;
     /** The anchors on the GPU, which nothing here reads: a custom layer drawing the bucket may tell buildings apart by them. */
     centroidVertexBuffer: VertexBuffer;
-    /** Each vertex's ground elevation under 3D terrain, for the DEM named by `anchorElevationKey`. */
-    anchorElevationArray: StructArrayLayout1f4;
+    /** Each vertex's lowest and highest ground under 3D terrain, for the DEM named by `anchorElevationKey`. */
+    anchorElevationArray: StructArrayLayout2f8;
     anchorElevationBuffer: VertexBuffer;
     anchorElevationKey: string;
+    /** The terrain coverage the elevations were last checked against, so an unchanged one skips the check. */
+    anchorElevationIndex: TerrainCoverageIndex | null;
 
     indexArray: TriangleIndexArray;
     indexBuffer: IndexBuffer;
@@ -197,18 +200,19 @@ export class FillExtrusionBucket implements Bucket {
         const anchors = this.centroidVertexArray.int16;
         const count = this.centroidVertexArray.length;
         if (!this.anchorElevationArray) {
-            this.anchorElevationArray = new StructArrayLayout1f4();
+            this.anchorElevationArray = new StructArrayLayout2f8();
             this.anchorElevationArray.resize(count);
         }
         const elevations = this.anchorElevationArray.float32;
-        let [lastX, lastY, elevation] = [NaN, NaN, 0];
+        let [lastX, lastY, lowest, highest] = [NaN, NaN, 0, 0];
         for (let i = 0; i < count; i++) {
             const [x, y] = [anchors[i * 2], anchors[i * 2 + 1]];
             if (x !== lastX || y !== lastY) {
-                elevation = anchorElevation(x, y, elevationAt);
+                [lowest, highest] = anchorElevation(x, y, elevationAt);
                 [lastX, lastY] = [x, y];
             }
-            elevations[i] = elevation;
+            elevations[i * 2] = lowest;
+            elevations[i * 2 + 1] = highest;
         }
         if (this.anchorElevationBuffer) this.anchorElevationBuffer.updateData(this.anchorElevationArray);
         else this.anchorElevationBuffer = context.createVertexBuffer(this.anchorElevationArray, anchorElevationAttributes.members, true);

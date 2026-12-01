@@ -1,6 +1,6 @@
 /**
 * MapLibre GL JS
-* @license 3-Clause BSD. Full text of license: https://github.com/maplibre/maplibre-gl-js/blob/v6.20.0-transit.1-terrain.2/LICENSE.txt
+* @license 3-Clause BSD. Full text of license: https://github.com/maplibre/maplibre-gl-js/blob/v6.20.0-transit.1-terrain.3/LICENSE.txt
 */
 // \0rolldown/runtime.js
 var __create = Object.create;
@@ -10424,8 +10424,23 @@ if (!paintFillExtrusion["fill-extrusion-cast-shadows"]) {
 		"property-type": "data-driven"
 	};
 }
+const layoutFillExtrusion = latest["layout_fill-extrusion"];
+layoutFillExtrusion["fill-extrusion-ground"] ||= {
+	"type": "enum",
+	"values": {
+		"footprint": { "doc": "Each extrusion stands on the lowest ground under its footprint, and a grounded top clears the highest ground under it, so a building on a slope neither floats nor sinks into the hill." },
+		"center": { "doc": "Each extrusion stands on the ground at one point in the middle of its footprint, which every tile holding a piece of it agrees on. For shapes laid on ground that is level under them, such as floor plans, whose bounds reach past that level ground." }
+	},
+	"default": "footprint",
+	"doc": "Where under 3D terrain an extrusion reads the ground it stands on. Has no effect without terrain.",
+	"expression": {
+		"interpolated": false,
+		"parameters": ["zoom"]
+	},
+	"property-type": "data-constant"
+};
 // package.json
-var version$2 = "6.20.0-transit.1-terrain.2";
+var version$2 = "6.20.0-transit.1-terrain.3";
 // node_modules/@mapbox/point-geometry/index.js
 /**
 * A standalone point geometry with useful accessor, comparison, and
@@ -24856,7 +24871,6 @@ const anchorElevationAttributes = createLayout([{
 const members$3 = layout$6.members;
 layout$6.size;
 layout$6.alignment;
-// src/data/bucket/fill_extrusion_anchor.ts
 const GRID = 8;
 const snapped = (v) => Math.max(0, Math.floor(v / GRID) * GRID);
 /** A half extent as the power of two that covers it, in three bits; zero for one within a grid cell. */
@@ -24866,7 +24880,7 @@ const reach = (half) => half <= GRID ? 0 : Math.max(1, Math.min(7, Math.ceil(Mat
 * A piece cut by a tile edge anchors on the edge, midway along what it cuts, where its neighbour's piece
 * anchors too; one cut by two edges anchors on their corner.
 */
-function terrainAnchor(polygon) {
+function terrainAnchor(polygon, ground = "footprint") {
 	let [west, east, north, south] = [
 		1e400,
 		-1e400,
@@ -24915,21 +24929,22 @@ function terrainAnchor(polygon) {
 		}
 	}
 	const [byColumn, byRow] = cuts;
+	const span = (half) => ground === "center" ? 0 : reach(half);
 	if (byColumn.span >= 0 && byRow.span >= 0) return {
 		x: byColumn.edge,
 		y: byRow.edge
 	};
 	if (byColumn.span >= 0) return {
 		x: byColumn.edge,
-		y: snapped(byColumn.middle) + reach(byColumn.span / 2)
+		y: snapped(byColumn.middle) + span(byColumn.span / 2)
 	};
 	if (byRow.span >= 0) return {
-		x: snapped(byRow.middle) + reach(byRow.span / 2),
+		x: snapped(byRow.middle) + span(byRow.span / 2),
 		y: byRow.edge
 	};
 	return {
-		x: snapped(x) + reach((east - west) / 2),
-		y: snapped(y) + reach((south - north) / 2)
+		x: snapped(x) + span((east - west) / 2),
+		y: snapped(y) + span((south - north) / 2)
 	};
 }
 /** The lowest and highest ground over an anchor's reach: at its point, and at the four corners around it. */
@@ -25466,6 +25481,7 @@ var FillExtrusionBucket = class {
 			this.anchorElevationArray.resize(count);
 		}
 		const elevations = this.anchorElevationArray.float32;
+		const level = this.ground() === "center";
 		let [lastX, lastY, lowest, highest] = [
 			NaN,
 			NaN,
@@ -25476,6 +25492,7 @@ var FillExtrusionBucket = class {
 			const [x, y] = [anchors[i * 2], anchors[i * 2 + 1]];
 			if (x !== lastX || y !== lastY) {
 				[lowest, highest] = anchorElevation(x, y, elevationAt);
+				if (level) highest = lowest - 2;
 				[lastX, lastY] = [x, y];
 			}
 			elevations[i * 2] = lowest;
@@ -25486,9 +25503,13 @@ var FillExtrusionBucket = class {
 		this.anchorElevationKey = key;
 		return this.anchorElevationBuffer;
 	}
+	ground() {
+		return this.layers[0].layout.get("fill-extrusion-ground");
+	}
 	addFeature(feature, geometry, index, canonical, imagePositions, subdivisionGranularity) {
+		const ground = this.ground();
 		for (const polygon of classifyRings$1(geometry, EARCUT_MAX_RINGS)) {
-			const anchor = terrainAnchor(polygon);
+			const anchor = terrainAnchor(polygon, ground);
 			if (!anchor) continue;
 			const centroid = {
 				x: 0,
@@ -25576,7 +25597,10 @@ function accumulatePointsToCentroid(centroid, geometry) {
 register("FillExtrusionBucket", FillExtrusionBucket, { omit: ["layers", "features"] });
 // src/style/style_layer/fill_extrusion_style_layer_properties.g.ts
 let layout$5;
-const getLayout$2 = () => layout$5 = layout$5 || new Properties({ "fill-extrusion-rounded-corner-distance": new DataConstantProperty(latest["layout_fill-extrusion"]["fill-extrusion-rounded-corner-distance"], "fill-extrusion-rounded-corner-distance") });
+const getLayout$2 = () => layout$5 = layout$5 || new Properties({
+	"fill-extrusion-rounded-corner-distance": new DataConstantProperty(latest["layout_fill-extrusion"]["fill-extrusion-rounded-corner-distance"], "fill-extrusion-rounded-corner-distance"),
+	"fill-extrusion-ground": new DataConstantProperty(latest["layout_fill-extrusion"]["fill-extrusion-ground"], "fill-extrusion-ground")
+});
 let paint$3;
 const getPaint$3 = () => paint$3 = paint$3 || new Properties({
 	"fill-extrusion-opacity": new DataDrivenProperty(latest["paint_fill-extrusion"]["fill-extrusion-opacity"], "fill-extrusion-opacity"),

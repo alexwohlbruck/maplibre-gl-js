@@ -1,6 +1,6 @@
 import {FillExtrusionLayoutArray, PosArray, StructArrayLayout2f8} from '../array_types.g.ts';
 import {members as layoutAttributes, anchorElevationAttributes, centroidAttributes} from './fill_extrusion_attributes.ts';
-import {anchorElevation, terrainAnchor} from './fill_extrusion_anchor.ts';
+import {anchorElevation, GROUND_CLEARANCE, terrainAnchor, type ExtrusionGround} from './fill_extrusion_anchor.ts';
 import {type Segment, SegmentVector} from '../segment.ts';
 import {ProgramConfigurationSet} from '../program_configuration.ts';
 import {TriangleIndexArray} from '../index_array_type.ts';
@@ -204,11 +204,14 @@ export class FillExtrusionBucket implements Bucket {
             this.anchorElevationArray.resize(count);
         }
         const elevations = this.anchorElevationArray.float32;
+        // A layer standing at its anchor is laid level, so nothing raises its top over the ground around.
+        const level = this.ground() === 'center';
         let [lastX, lastY, lowest, highest] = [NaN, NaN, 0, 0];
         for (let i = 0; i < count; i++) {
             const [x, y] = [anchors[i * 2], anchors[i * 2 + 1]];
             if (x !== lastX || y !== lastY) {
                 [lowest, highest] = anchorElevation(x, y, elevationAt);
+                if (level) highest = lowest - GROUND_CLEARANCE;
                 [lastX, lastY] = [x, y];
             }
             elevations[i * 2] = lowest;
@@ -220,10 +223,15 @@ export class FillExtrusionBucket implements Bucket {
         return this.anchorElevationBuffer;
     }
 
+    private ground(): ExtrusionGround {
+        return this.layers[0].layout.get('fill-extrusion-ground');
+    }
+
     addFeature(feature: BucketFeature, geometry: Point[][], index: number, canonical: CanonicalTileID, imagePositions: {[_: string]: ImagePosition}, subdivisionGranularity: SubdivisionGranularitySetting): void {
+        const ground = this.ground();
         for (const polygon of classifyRings(geometry, EARCUT_MAX_RINGS)) {
             // A polygon is drawn by the one tile that holds the centre of its bounds, on ground every tile agrees on.
-            const anchor = terrainAnchor(polygon);
+            const anchor = terrainAnchor(polygon, ground);
             if (!anchor) continue;
             const centroid: CentroidAccumulator = {x: 0, y: 0, sampleCount: 0};
             const oldVertexCount = this.layoutVertexArray.length;

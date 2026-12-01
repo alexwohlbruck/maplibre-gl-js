@@ -9,6 +9,12 @@ import type Point from '@mapbox/point-geometry';
  */
 export type TerrainAnchor = {x: number; y: number};
 
+/** `fill-extrusion-ground`: the lowest ground under the whole footprint, or the ground at its anchor alone. */
+export type ExtrusionGround = 'footprint' | 'center';
+
+/** Metres a grounded top clears the highest ground under it; mirrors `GROUND_CLEARANCE` in `_prelude.vertex.glsl`. */
+export const GROUND_CLEARANCE = 2;
+
 const GRID = 8;
 
 const snapped = (v: number) => Math.max(0, Math.floor(v / GRID) * GRID);
@@ -21,7 +27,7 @@ const reach = (half: number) => (half <= GRID ? 0 : Math.max(1, Math.min(7, Math
  * A piece cut by a tile edge anchors on the edge, midway along what it cuts, where its neighbour's piece
  * anchors too; one cut by two edges anchors on their corner.
  */
-export function terrainAnchor(polygon: Point[][]): TerrainAnchor | null {
+export function terrainAnchor(polygon: Point[][], ground: ExtrusionGround = 'footprint'): TerrainAnchor | null {
     let [west, east, north, south] = [Infinity, -Infinity, Infinity, -Infinity];
     for (const ring of polygon) {
         for (const p of ring) {
@@ -59,10 +65,11 @@ export function terrainAnchor(polygon: Point[][]): TerrainAnchor | null {
     }
 
     const [byColumn, byRow] = cuts;
+    const span = (half: number) => (ground === 'center' ? 0 : reach(half));
     if (byColumn.span >= 0 && byRow.span >= 0) return {x: byColumn.edge, y: byRow.edge};
-    if (byColumn.span >= 0) return {x: byColumn.edge, y: snapped(byColumn.middle) + reach(byColumn.span / 2)};
-    if (byRow.span >= 0) return {x: snapped(byRow.middle) + reach(byRow.span / 2), y: byRow.edge};
-    return {x: snapped(x) + reach((east - west) / 2), y: snapped(y) + reach((south - north) / 2)};
+    if (byColumn.span >= 0) return {x: byColumn.edge, y: snapped(byColumn.middle) + span(byColumn.span / 2)};
+    if (byRow.span >= 0) return {x: snapped(byRow.middle) + span(byRow.span / 2), y: byRow.edge};
+    return {x: snapped(x) + span((east - west) / 2), y: snapped(y) + span((south - north) / 2)};
 }
 
 /** The lowest and highest ground over an anchor's reach: at its point, and at the four corners around it. */

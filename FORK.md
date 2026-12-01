@@ -69,6 +69,7 @@ Render tests that differ from upstream's expected images because of fork behavio
 | Terrain worker | none public (`WorkerPool.acquireTerrain`, `Dispatcher.getTerrainActor`) | `d77e044c2`, `ef22fff32` (`709b68c21`, `79f332311` superseded) |
 | Per-frame elevation-range cache | internal `Terrain.beginFrame` | `6278321dc` (part) |
 | Building ground elevation buffer, tile-agreed anchor | internal attribute `a_anchor_elevation` replaces `a_centroid`; read off the drawn terrain; grounded roofs clear the highest ground | `43e498a61`, terrain.3 |
+| Extrusion ground at the anchor | layout `fill-extrusion-ground` (`footprint`/`center`, default `footprint`, data-constant) | terrain.4 |
 | Anchors kept on the GPU | `FillExtrusionBucket.centroidVertexBuffer` | `75f89a5c9` |
 | 3D depth range for custom layers | `CustomRenderMethodInput.depthRangeFor3D: [number, number]` | sync to v6.19.0 |
 | Whole depth range under terrain | none public; `FrameRenderContext.setDepthRangeFor3D(null)` | this release |
@@ -1306,6 +1307,50 @@ computed lazily on the main thread at draw time.
   whatever Native's terrain vertex shader uses, otherwise buildings will not sit on the drawn ground.
 
 **Commits.** `43e498a61`.
+
+### `fill-extrusion-ground`: standing at the anchor instead of the footprint
+
+**Purpose.** The footprint rule above suits buildings on slopes. It is wrong for shapes laid on ground that the app
+has levelled under them, such as an indoor floor plan on a flattened terrain pad. A floor is one polygon over the
+whole venue, so its reach samples land outside the levelled ground, on lower ground. The floor then sinks by a
+different amount in every tile: level with the pad (z-fighting with the terrain mesh) or under it (hidden), while
+the small rooms on it sample inside the pad and stand correctly. With a grounded floor (`base <= 0`), the
+clearance rule would instead lift its top 2 m over the highest sample, above the rooms.
+
+**API / style-spec surface.** Layout property `fill-extrusion-ground` on `fill-extrusion` layers, added in
+`src/style-spec/fork_extensions.ts`. Enum `footprint` | `center`, default `footprint`, data-constant, with zoom
+expressions allowed (evaluated at the tile's zoom). Being a layout property, layers that differ in it never share
+a bucket.
+
+**Behaviour.** `footprint` is the behaviour in the section above, unchanged. `center`:
+
+1. **Anchor (worker).** `terrainAnchor(polygon, 'center')` follows the same rules (ownership and dropping, edge
+   and corner cuts, the 8-unit snap) but writes **no reach bits**: the anchor is `snapped(cx), snapped(cy)` for
+   an uncut piece, `{edge, snapped(middle)}` for a piece cut by one edge, and the corner for one cut by two. Every
+   tile's piece of a feature still samples the same point.
+2. **Elevation (main thread).** `anchorElevation` therefore takes its single sample: `lowest = ground at the
+   anchor`. `FillExtrusionBucket.updateAnchorElevations` then writes `highest = lowest - GROUND_CLEARANCE`
+   (`GROUND_CLEARANCE = 2`, exported from `fill_extrusion_anchor.ts`, mirroring the GLSL `#define`).
+3. **Shaders: unchanged.** The grounded-roof clamp `max(height, highest + GROUND_CLEARANCE)` reduces to
+   `max(height, lowest)`, which never changes `height` because `height = max(0, h) + lowest`. So a `center` layer
+   stands every vertex at `ground at anchor + base/height`, with the usual 10 m basement under `base <= 0`, in the
+   main, pattern and depth (shading) programs alike.
+
+The anchor of a piece cut by two tile edges is the tile corner, which can lie outside the polygon. For a floor plan
+that is levelled past its outline this is still on level ground in practice. Anything needing a guaranteed inside
+point would need a different anchor rule.
+
+**Use in Parchment.** The indoor floor, room, security and wall layers (`web/src/lib/map-style/indoor-layers.ts`)
+set `fill-extrusion-ground: center`. They stand on the terrain pad `indoor-terrain.service.ts` carves under each
+venue, so every piece reads the pad's height and the floor sits `FLOOR_HEIGHT` above it.
+
+**Native porting notes.** Add the layout property to the style-spec. In the bucket's anchor computation, skip the
+reach bits for `center`. Where the per-vertex ground is computed, write `highest = lowest - GROUND_CLEARANCE` for a
+`center` bucket (or skip the clearance clamp for it in the shader, if Native has no such buffer).
+
+**Implementation in GL JS.** `src/style-spec/fork_extensions.ts` (property), `src/data/bucket/fill_extrusion_anchor.ts`
+(`ExtrusionGround`, `GROUND_CLEARANCE`, `terrainAnchor`'s `ground` argument), `src/data/bucket/fill_extrusion_bucket.ts`
+(`ground()`, `addFeature`, `updateAnchorElevations`).
 
 ### Anchors kept on the GPU for custom layers
 

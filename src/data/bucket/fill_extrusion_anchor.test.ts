@@ -30,6 +30,11 @@ describe('terrainAnchor', () => {
     test('anchors a piece cut by two edges on their corner', () => {
         expect(terrainAnchor(box(-100, -100, 300, 300))).toEqual({x: 0, y: 0});
     });
+
+    test('anchors at one point, with no reach, when the layer stands at its centre', () => {
+        expect(terrainAnchor(box(900, 480, 1100, 520), 'center')).toEqual({x: 1000, y: 496});
+        expect(terrainAnchor(box(-100, 1000, 300, 1200), 'center')).toEqual({x: 0, y: 1096});
+    });
 });
 
 describe('anchorElevation', () => {

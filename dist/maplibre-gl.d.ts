@@ -5696,6 +5696,7 @@ declare class FillExtrusionBucket implements Bucket {
    * from, changes. The vertex shader used to sample the DEM for every vertex of every building on every frame.
    */
   updateAnchorElevations(context: Context, key: string, reader: () => (x: number, y: number) => number): VertexBuffer;
+  private ground;
   addFeature(feature: BucketFeature, geometry: Point$1[][], index: number, canonical: CanonicalTileID, imagePositions: {
     [_: string]: ImagePosition;
   }, subdivisionGranularity: SubdivisionGranularitySetting): void;
@@ -5708,9 +5709,11 @@ declare class FillExtrusionBucket implements Bucket {
 }
 type FillExtrusionLayoutProps = {
   "fill-extrusion-rounded-corner-distance": DataConstantProperty<number>;
+  "fill-extrusion-ground": DataConstantProperty<"footprint" | "center">;
 };
 type FillExtrusionLayoutPropsPossiblyEvaluated = {
   "fill-extrusion-rounded-corner-distance": number;
+  "fill-extrusion-ground": "footprint" | "center";
 };
 type FillExtrusionPaintProps = {
   "fill-extrusion-opacity": DataDrivenProperty<number>;

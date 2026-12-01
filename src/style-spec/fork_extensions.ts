@@ -203,4 +203,25 @@ if (!paintFillExtrusion['fill-extrusion-cast-shadows']) {
     }
 }
 
+const layoutFillExtrusion = (v8 as any)['layout_fill-extrusion'];
+
+layoutFillExtrusion['fill-extrusion-ground'] ||= {
+    'type': 'enum',
+    'values': {
+        'footprint': {
+            'doc': 'Each extrusion stands on the lowest ground under its footprint, and a grounded top clears the highest ground under it, so a building on a slope neither floats nor sinks into the hill.'
+        },
+        'center': {
+            'doc': 'Each extrusion stands on the ground at one point in the middle of its footprint, which every tile holding a piece of it agrees on. For shapes laid on ground that is level under them, such as floor plans, whose bounds reach past that level ground.'
+        }
+    },
+    'default': 'footprint',
+    'doc': 'Where under 3D terrain an extrusion reads the ground it stands on. Has no effect without terrain.',
+    'expression': {
+        'interpolated': false,
+        'parameters': ['zoom']
+    },
+    'property-type': 'data-constant'
+};
+
 export {};

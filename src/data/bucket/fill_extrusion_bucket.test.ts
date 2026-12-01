@@ -66,4 +66,26 @@ describe('FillExtrusionBucket', () => {
         expect(bucketWithoutRounding.layoutVertexArray.length).toBeGreaterThan(0);
         expect(bucketWithRounding.layoutVertexArray.length).toBeGreaterThan(bucketWithoutRounding.layoutVertexArray.length);
     });
+
+    test('FillExtrusionBucket stands a fill-extrusion-ground center layer level at its anchor', () => {
+        const context = {createVertexBuffer: () => ({})} as any;
+        const slope = (x: number, y: number) => x + 2 * y;
+        const elevations = (ground: string) => {
+            const bucket = createFillExtrusionBucket({id: ground, layout: {'fill-extrusion-ground': ground}, paint: {'fill-extrusion-height': 10}});
+            bucket.populate(getFeaturesFromLayer(sourceLayer), createPopulateOptions([]), {x: 0, y: 0, z: 14} as any);
+            bucket.updateAnchorElevations(context, 'dem', () => slope);
+            const anchors = bucket.centroidVertexArray.int16;
+            const values = bucket.anchorElevationArray.float32;
+            return Array.from({length: bucket.centroidVertexArray.length}, (_, i) => ({x: anchors[i * 2], y: anchors[i * 2 + 1], lowest: values[i * 2], highest: values[i * 2 + 1]}));
+        };
+
+        const footprint = elevations('footprint');
+        expect(footprint.some(({lowest, highest}) => highest > lowest)).toBe(true);
+        for (const {x, y, lowest, highest} of elevations('center')) {
+            expect(x % 8).toBe(0);
+            expect(y % 8).toBe(0);
+            expect(lowest).toBe(slope(x, y));
+            expect(highest).toBe(lowest - 2);
+        }
+    });
 });

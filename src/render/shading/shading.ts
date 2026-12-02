@@ -137,6 +137,18 @@ function projectionOf(matrix: ArrayLike<number>): RendererProjectionData {
 }
 
 /**
+ * Whether a paint binder's value moves as the zoom crosses its tile's level: a zoom curve does only between its
+ * first and last stops, and holds its end values beyond them.
+ */
+export function changesOverTileZoom(binder: unknown): boolean {
+    const {zoom, expression} = (binder ?? {}) as {zoom?: number; expression?: {zoomStops?: number[]}};
+    if (typeof zoom !== 'number') return false;
+    const stops = expression?.zoomStops;
+    if (!stops?.length) return true;
+    return zoom < stops[stops.length - 1] && zoom + 1 > stops[0];
+}
+
+/**
  * The map's shading: sunlight on the extrusions that cast (`fill-extrusion-cast-shadows`), the shadows they and the
  * registered casters throw on each other and on the ground, and the occlusion where a wall meets it.
  *
@@ -348,8 +360,8 @@ export class Shading {
         for (const {layer, coord, bucket} of tiles) {
             const binders = bucket.programConfigurations.get(layer.id).binders;
             // A height that still depends on the zoom is drawn again as the zoom moves through its tile's level.
-            const grows = ['fill-extrusion-height', 'fill-extrusion-base'].some(p => typeof (binders[p] as {zoom?: number})?.zoom === 'number');
-            key.push(idOf(bucket), coord.key, bucket.paintRevision, bucket.anchorElevationKey ?? '', grows ? clamp01(zoom - coord.overscaledZ) : 0);
+            const grows = ['fill-extrusion-height', 'fill-extrusion-base'].some(p => changesOverTileZoom(binders[p]));
+            key.push(idOf(bucket), coord.key, bucket.paintRevision, bucket.anchorElevationRevision, grows ? clamp01(zoom - coord.overscaledZ) : 0);
         }
         for (const caster of this.casters) key.push(caster.shadowVersion ?? NaN);
     }

@@ -1,4 +1,4 @@
-import {beforeAll, describe, test, expect} from 'vitest';
+import {beforeAll, describe, test, expect, vi} from 'vitest';
 import {FillExtrusionBucket} from './fill_extrusion_bucket.ts';
 import {FillExtrusionStyleLayer} from '../../style/style_layer/fill_extrusion_style_layer.ts';
 import {type CreateBucketParameters, createPopulateOptions, getFeaturesFromLayer, loadVectorTile} from '../../../test/unit/lib/tile.ts';
@@ -87,5 +87,28 @@ describe('FillExtrusionBucket', () => {
             expect(lowest).toBe(slope(x, y));
             expect(highest).toBe(lowest - 2);
         }
+    });
+
+    test('FillExtrusionBucket uploads its ground again only when an anchor\'s ground has moved', () => {
+        const uploads = vi.fn();
+        const context = {createVertexBuffer: () => ({updateData: uploads})} as any;
+        const bucket = createFillExtrusionBucket({id: 'ground', paint: {'fill-extrusion-height': 10}});
+        bucket.populate(getFeaturesFromLayer(sourceLayer), createPopulateOptions([]), {x: 0, y: 0, z: 14} as any);
+        const slope = (x: number, y: number) => x + 2 * y;
+
+        bucket.updateAnchorElevations(context, 'dem', () => slope);
+        expect(bucket.anchorElevationRevision).toBe(1);
+
+        // The same ground under another name, to within rounding.
+        bucket.updateAnchorElevations(context, 'dem again', () => (x, y) => slope(x, y) + 1e-4);
+        expect(bucket.anchorElevationKey).toBe('dem again');
+        expect(bucket.anchorElevationRevision).toBe(1);
+        expect(uploads).not.toHaveBeenCalled();
+
+        const before = bucket.anchorElevationArray.float32.slice();
+        bucket.updateAnchorElevations(context, 'raised', () => (x, y) => slope(x, y) + 5);
+        expect(bucket.anchorElevationRevision).toBe(2);
+        expect(uploads).toHaveBeenCalledTimes(1);
+        expect(Array.from(bucket.anchorElevationArray.float32)).toEqual(Array.from(before, v => v + 5));
     });
 });

@@ -1226,9 +1226,21 @@ The bucket's `centroidVertexArray` now holds **terrain anchors** instead of vert
    ``${tileReader.signature}|${sourceTile.uid}:${sourceTile.demRevision}:${exaggeration}`` (signature: the
    overlapping tiles' `dem` ids joined by commas; `sourceTile = getTerrainData(tileID).tile`) and
    `updateAnchorElevations(context, key, reader)` recomputes only when it changed. So a bucket is recomputed
-   only when the drawn terrain under it, or its fallback DEM, changes. Consecutive vertices that share an anchor
-   reuse the last value. The result is written into a `StructArrayLayout2f8` (`a_anchor_elevation`, Float32 ×2:
-   lowest, highest) and uploaded as a dynamic vertex buffer, through `updateData` on later updates.
+   only when the drawn terrain under it, or its fallback DEM, changes. The result is written into a
+   `StructArrayLayout2f8` (`a_anchor_elevation`, Float32 ×2: lowest, highest) and uploaded as a dynamic vertex
+   buffer, through `updateData` on later updates.
+
+   A changed key mostly names the same ground: the drawn terrain switched level of detail over the same DEM, or
+   a DEM edit landed elsewhere in the tile. So the recompute works per *run*, not per vertex. `anchorRuns`
+   lists, once per bucket, the first vertex of each run of consecutive vertices sharing an anchor (a feature's
+   vertices are added together). Each run's `[lowest, highest]` is kept in `anchorRunElevations` and read again
+   with `anchorElevation`; a run is rewritten only if either value moved by `ANCHOR_TOLERANCE = 0.01` m or
+   more, measured against the kept value so drift cannot build up. If no run moved, the key is taken, nothing
+   is uploaded and `bucket.anchorElevationRevision` stays; otherwise it is incremented and the whole array is
+   uploaded. `anchorElevationRevision`, not the key, is what the shading's cast key reads, so shadow, occlusion
+   and lamplight maps are redrawn only when a building's ground moved. Measured in Parchment over Manhattan, a
+   6 s orbit met about 320 changed keys (41 M vertex writes before this); with the run check 130 of them
+   rewrote a buffer, and between 40% and 60% did across a tour of rotates, pans, zooms and flights.
    `Tile.demRevision` is incremented each time the DEM texture is uploaded afresh (the `needsTerrainPrepare`
    branch in `Terrain.getTerrainData`). That covers DEM reloads and in-place edits.
 
@@ -1987,7 +1999,7 @@ type WallShader = {source: string; uniforms?: {[name: string]: number | number[]
 5. Run, in this order: `updateOcclusion` (if `groundOcclusion && aoIntensity > 0`), `updateSun` (if `sunShadows && shadowAlpha > 0.001`), then `updateLights` (if `lightIntensity > 0`). If any of them drew, mark context state dirty and rebind the default framebuffer and viewport.
 6. Hand frames to casters: `receiveSun(frame)`, `receiveOcclusion({uv, texture: blurred, strength, power})`, `receiveLights(...)`.
 
-*Caching key.* Each map keeps a key array. If it is equal element by element to last frame's, the map is not redrawn. The common part (`castKey`) holds, per cast tile: a stable object id of the bucket, `coord.key`, `bucket.paintRevision` (a new counter, incremented in `FillExtrusionBucket.update` when feature state repaints), `bucket.anchorElevationKey` (from the building ground-elevation feature), and the zoom term. The zoom term is `clamp01(zoom - coord.overscaledZ)` only if `fill-extrusion-height` or `-base` is zoom-dependent in its binder; otherwise 0. Then each caster's `shadowVersion` follows, or `NaN`, which never compares equal and so forces a redraw every frame.
+*Caching key.* Each map keeps a key array. If it is equal element by element to last frame's, the map is not redrawn. The common part (`castKey`) holds, per cast tile: a stable object id of the bucket, `coord.key`, `bucket.paintRevision` (a new counter, incremented in `FillExtrusionBucket.update` when feature state repaints), `bucket.anchorElevationRevision` (from the building ground-elevation feature: incremented when an anchor's ground moves, not whenever its DEM key changes), and the zoom term. The zoom term is `clamp01(zoom - coord.overscaledZ)` only if `fill-extrusion-height` or `-base` still changes over the tile's zoom level (`changesOverTileZoom`): its binder is composite, and the bucket's zoom `z` has `z < last zoom stop` and `z + 1 > first zoom stop`. Otherwise it is 0, because a zoom curve holds its end value past its stops and the binder's two baked values are equal. Without the stop test a style whose buildings finish rising at z14.4 redrew all three maps on every frame of every zoom at street level. A binder whose stops are unknown counts as changing. Then each caster's `shadowVersion` follows, or `NaN`, which never compares equal and so forces a redraw every frame.
 - Sun key: `[shadowMapSize, ...light matrix]` + castKey.
 - Occlusion key: `[region.x, region.y, region.half, sigma]` + castKey.
 - Lights key: `[region.x, region.y, region.half, sigma, wallShader id if wallShader.light else 0]` + castKey.

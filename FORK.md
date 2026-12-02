@@ -1239,7 +1239,8 @@ The bucket's `centroidVertexArray` now holds **terrain anchors** instead of vert
    is uploaded and `bucket.anchorElevationRevision` stays; otherwise it is incremented and the whole array is
    uploaded. `anchorElevationRevision`, not the key, is what the shading's cast key reads, so shadow, occlusion
    and lamplight maps are redrawn only when a building's ground moved. Measured in Parchment over Manhattan, a
-   6 s orbit recomputed about 320 buckets (41 M vertex writes), most of them to identical values.
+   6 s orbit met about 320 changed keys (41 M vertex writes before this); with the run check 130 of them
+   rewrote a buffer, and between 40% and 60% did across a tour of rotates, pans, zooms and flights.
    `Tile.demRevision` is incremented each time the DEM texture is uploaded afresh (the `needsTerrainPrepare`
    branch in `Terrain.getTerrainData`). That covers DEM reloads and in-place edits.
 

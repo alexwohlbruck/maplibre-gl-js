@@ -233,6 +233,7 @@ export class Style extends Evented<MapEventType> {
     _loadStyleRequest: AbortController;
     _spriteRequest: AbortController;
     _layers: {[_: string]: StyleLayer};
+    _symbolLayersBySource: {[source: string]: StyleLayer[]} | null;
     _serializedLayers: {[_: string]: LayerSpecification};
     _order: string[];
     /**
@@ -317,8 +318,25 @@ export class Style extends Evented<MapEventType> {
         });
     }
 
+    /**
+     * The symbol layers that read a source. Tile managers ask for theirs every frame, so the
+     * answer is indexed once per change to the layer set rather than found by a scan of every layer.
+     */
+    symbolLayersForSource(sourceId: string): StyleLayer[] {
+        if (!this._symbolLayersBySource) {
+            const index: {[source: string]: StyleLayer[]} = Object.create(null);
+            for (const id in this._layers) {
+                const layer = this._layers[id];
+                if (layer.type === 'symbol') (index[layer.source] ??= []).push(layer);
+            }
+            this._symbolLayersBySource = index;
+        }
+        return this._symbolLayersBySource[sourceId] ?? [];
+    }
+
     private _setInitialValues() {
         this._layers = {};
+        this._symbolLayersBySource = null;
         this._order = [];
         this.tileManagers = Object.create(null);
         this.zoomHistory = new ZoomHistory();
@@ -565,6 +583,7 @@ export class Style extends Evented<MapEventType> {
 
         this._order = dereferencedLayers.map((layer) => layer.id);
         this._layers = {};
+        this._symbolLayersBySource = null;
 
         // reset serialization field, to be populated only when needed
         this._serializedLayers = null;
@@ -1228,6 +1247,7 @@ export class Style extends Evented<MapEventType> {
         this._layerOrderChanged = true;
 
         this._layers[id] = layer;
+        this._symbolLayersBySource = null;
 
         if (this._removedLayers[id] && layer.source && layer.type !== 'custom') {
             // If, in the current batch, we have already removed this layer
@@ -1311,6 +1331,7 @@ export class Style extends Evented<MapEventType> {
         this._changed = true;
         this._removedLayers[id] = layer;
         delete this._layers[id];
+        this._symbolLayersBySource = null;
 
         if (this._serializedLayers) {
             delete this._serializedLayers[id];

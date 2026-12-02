@@ -547,12 +547,11 @@ export class TileManager extends Evented<SourceEventType> {
      */
     _updateMaxContentElevation(): number {
         let maxElevation = this._maxContentElevationSeen;
-        const layers = this.map?.style?._layers;
-        if (!layers) return maxElevation;
+        const style = this.map?.style;
+        if (!style?._layers) return maxElevation;
         const tiles = this._inViewTiles.getAllTiles();
-        for (const layerId in layers) {
-            const layer = layers[layerId];
-            if (layer.type !== 'symbol' || layer.source !== this.id || layer.isHidden(this.projectedCamera.zoom)) continue;
+        for (const layer of style.symbolLayersForSource(this.id)) {
+            if (layer.isHidden(this.projectedCamera.zoom)) continue;
             const symbolLayer = layer as SymbolStyleLayer;
             if (!symbolLayer.layout) continue;
             const heightOffset = symbolLayer.layout.get('symbol-height-offset');

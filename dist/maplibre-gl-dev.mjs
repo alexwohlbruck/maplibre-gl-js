@@ -1,6 +1,6 @@
 /**
 * MapLibre GL JS
-* @license 3-Clause BSD. Full text of license: https://github.com/maplibre/maplibre-gl-js/blob/v6.20.0-transit.1-terrain.3/LICENSE.txt
+* @license 3-Clause BSD. Full text of license: https://github.com/maplibre/maplibre-gl-js/blob/v6.20.0-transit.1-terrain.5/LICENSE.txt
 */
 // \0rolldown/runtime.js
 var __create = Object.create;
@@ -11,12 +11,14 @@ var __getProtoOf = Object.getPrototypeOf;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
 var __commonJSMin = (cb, mod) => () => (mod || (cb((mod = { exports: {} }).exports, mod, mod.exports), cb = null), mod.exports);
 var __copyProps = (to, from, except, desc) => {
-	if (from && typeof from === "object" || typeof from === "function") for (var keys = __getOwnPropNames(from), i = 0, n = keys.length, key; i < n; i++) {
-		key = keys[i];
-		if (!__hasOwnProp.call(to, key) && key !== except) __defProp(to, key, {
-			get: ((k) => from[k]).bind(null, key),
-			enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable
-		});
+	if (from && typeof from === "object" || typeof from === "function") {
+		for (let key of __getOwnPropNames(from)) if (!__hasOwnProp.call(to, key) && key !== except) {
+			desc = __getOwnPropDesc(from, key);
+			__defProp(to, key, {
+				get: desc && desc.get && !desc.configurable ? desc.get : () => from[key],
+				enumerable: !desc || desc.enumerable
+			});
+		}
 	}
 	return to;
 };
@@ -10440,7 +10442,7 @@ layoutFillExtrusion["fill-extrusion-ground"] ||= {
 	"property-type": "data-constant"
 };
 // package.json
-var version$2 = "6.20.0-transit.1-terrain.3";
+var version$2 = "6.20.0-transit.1-terrain.5";
 // node_modules/@mapbox/point-geometry/index.js
 /**
 * A standalone point geometry with useful accessor, comparison, and
@@ -25966,7 +25968,7 @@ function interpolate(vertices, heights, runOf) {
 }
 // src/data/bucket/line_bucket.ts
 const EXTRUDE_SCALE = 63;
-const COS_HALF_SHARP_CORNER = Math.cos(75 / 2 * (Math.PI / 180));
+const COS_HALF_SHARP_CORNER = Math.cos(37.5 * (Math.PI / 180));
 const SHARP_CORNER_OFFSET = 15;
 const DEG_PER_TRIANGLE = 20;
 /**
@@ -26004,7 +26006,7 @@ function offsetNormalNearJoin(normal, offsetNormal) {
 function dashesOffsetLine(layer) {
 	return !!layer.paint.get("line-dasharray").constantOr(1) && layer.paint.get("line-offset").constantOr(1) !== 0;
 }
-const LINE_DISTANCE_SCALE = 1 / 2;
+const LINE_DISTANCE_SCALE = .5;
 const WHOLE_LINE = {
 	start: 0,
 	end: 1
@@ -29387,6 +29389,7 @@ var PbfReader = class {
 	}
 	readSVarint() {
 		const num = this.readVarint();
+		if (num < 4294967296) return num >>> 1 ^ -(num & 1);
 		return num % 2 === 1 ? (num + 1) / -2 : num / 2;
 	}
 	readBoolean() {
@@ -30606,7 +30609,7 @@ function getLineLength(line) {
 	return lineLength;
 }
 function getAngleWindowSize(shapedText, glyphSize, boxScale) {
-	return shapedText ? 3 / 5 * glyphSize * boxScale : 0;
+	return shapedText ? .6 * glyphSize * boxScale : 0;
 }
 function getShapedLabelLength(shapedText, shapedIcon) {
 	return Math.max(shapedText ? shapedText.right - shapedText.left : 0, shapedIcon ? shapedIcon.right - shapedIcon.left : 0);
@@ -43682,12 +43685,11 @@ var TileManager = class TileManager extends Evented {
 	*/
 	_updateMaxContentElevation() {
 		let maxElevation = this._maxContentElevationSeen;
-		const layers = this.map?.style?._layers;
-		if (!layers) return maxElevation;
+		const style = this.map?.style;
+		if (!style?._layers) return maxElevation;
 		const tiles = this._inViewTiles.getAllTiles();
-		for (const layerId in layers) {
-			const layer = layers[layerId];
-			if (layer.type !== "symbol" || layer.source !== this.id || layer.isHidden(this.projectedCamera.zoom)) continue;
+		for (const layer of style.symbolLayersForSource(this.id)) {
+			if (layer.isHidden(this.projectedCamera.zoom)) continue;
 			const symbolLayer = layer;
 			if (!symbolLayer.layout) continue;
 			const heightOffset = symbolLayer.layout.get("symbol-height-offset");
@@ -47229,8 +47231,24 @@ var Style = class extends Evented {
 			}
 		});
 	}
+	/**
+	* The symbol layers that read a source. Tile managers ask for theirs every frame, so the
+	* answer is indexed once per change to the layer set rather than found by a scan of every layer.
+	*/
+	symbolLayersForSource(sourceId) {
+		if (!this._symbolLayersBySource) {
+			const index = Object.create(null);
+			for (const id in this._layers) {
+				const layer = this._layers[id];
+				if (layer.type === "symbol") (index[layer.source] ??= []).push(layer);
+			}
+			this._symbolLayersBySource = index;
+		}
+		return this._symbolLayersBySource[sourceId] ?? [];
+	}
 	_setInitialValues() {
 		this._layers = {};
+		this._symbolLayersBySource = null;
 		this._order = [];
 		this.tileManagers = Object.create(null);
 		this.zoomHistory = new ZoomHistory();
@@ -47384,6 +47402,7 @@ var Style = class extends Evented {
 		this.dispatcher.broadcast("SL", dereferencedLayers);
 		this._order = dereferencedLayers.map((layer) => layer.id);
 		this._layers = {};
+		this._symbolLayersBySource = null;
 		this._serializedLayers = null;
 		for (const layer of dereferencedLayers) {
 			const styledLayer = createStyleLayer(layer, this._globalState);
@@ -47847,6 +47866,7 @@ var Style = class extends Evented {
 		this._order.splice(index, 0, id);
 		this._layerOrderChanged = true;
 		this._layers[id] = layer;
+		this._symbolLayersBySource = null;
 		if (this._removedLayers[id] && layer.source && layer.type !== "custom") {
 			const removed = this._removedLayers[id];
 			delete this._removedLayers[id];
@@ -47903,6 +47923,7 @@ var Style = class extends Evented {
 		this._changed = true;
 		this._removedLayers[id] = layer;
 		delete this._layers[id];
+		this._symbolLayersBySource = null;
 		if (this._serializedLayers) delete this._serializedLayers[id];
 		delete this._updatedLayers[id];
 		delete this._updatedPaintProps[id];
@@ -57035,7 +57056,7 @@ function easeOut(t) {
 }
 // src/ui/handler/scroll_zoom.ts
 const wheelZoomDelta = 4.000244140625;
-const defaultZoomRate$1 = 1 / 100;
+const defaultZoomRate$1 = .01;
 const wheelZoomRate = 1 / 450;
 const maxScalePerFrame = 2;
 const wheelEventTimeDiffAdjustment = 5;

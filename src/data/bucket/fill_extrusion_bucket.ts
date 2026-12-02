@@ -59,6 +59,18 @@ type CentroidAccumulator = {
     sampleCount: number;
 };
 
+/** Metres an anchor's ground may differ by and still count as where it stood. */
+const ANCHOR_TOLERANCE = 0.01;
+
+/** The first vertex of each run of consecutive vertices sharing an anchor: a feature's, as they are added together. */
+export function anchorRuns(anchors: Int16Array, count: number): Uint32Array {
+    const starts: number[] = [];
+    for (let i = 0; i < count; i++) {
+        if (i === 0 || anchors[i * 2] !== anchors[i * 2 - 2] || anchors[i * 2 + 1] !== anchors[i * 2 - 1]) starts.push(i);
+    }
+    return Uint32Array.from(starts);
+}
+
 export class FillExtrusionBucket implements Bucket {
     index: number;
     zoom: number;
@@ -79,6 +91,11 @@ export class FillExtrusionBucket implements Bucket {
     anchorElevationArray: StructArrayLayout2f8;
     anchorElevationBuffer: VertexBuffer;
     anchorElevationKey: string;
+    /** Bumped when an anchor's elevation changes: what was drawn of the bucket's ground is then stale. */
+    anchorElevationRevision = 0;
+    /** The first vertex of each run of vertices sharing an anchor, and each run's lowest and highest ground. */
+    private anchorRuns: Uint32Array;
+    private anchorRunElevations: Float32Array;
     /** The terrain coverage the elevations were last checked against, so an unchanged one skips the check. */
     anchorElevationIndex: TerrainCoverageIndex | null;
 
@@ -191,35 +208,46 @@ export class FillExtrusionBucket implements Bucket {
     }
 
     /**
-     * The buffer of each vertex's ground elevation, worked out again only when `key`, naming the DEM it is read
-     * from, changes. The vertex shader used to sample the DEM for every vertex of every building on every frame.
+     * The buffer of each vertex's ground elevation, read again only when `key`, naming the DEM it is read from,
+     * changes, and written again only where an anchor's ground has moved: the same ground under another name, or a
+     * change elsewhere in the tile, leaves the buffer and `anchorElevationRevision` as they were.
      */
     updateAnchorElevations(context: Context, key: string, reader: () => (x: number, y: number) => number): VertexBuffer {
         if (this.anchorElevationBuffer && this.anchorElevationKey === key) return this.anchorElevationBuffer;
         const elevationAt = reader();
         const anchors = this.centroidVertexArray.int16;
         const count = this.centroidVertexArray.length;
-        if (!this.anchorElevationArray) {
+        const runs = this.anchorRuns ??= anchorRuns(anchors, count);
+        const first = !this.anchorElevationArray;
+        if (first) {
             this.anchorElevationArray = new StructArrayLayout2f8();
             this.anchorElevationArray.resize(count);
+            this.anchorRunElevations = new Float32Array(runs.length * 2);
         }
         const elevations = this.anchorElevationArray.float32;
+        const held = this.anchorRunElevations;
         // A layer standing at its anchor is laid level, so nothing raises its top over the ground around.
         const level = this.ground() === 'center';
-        let [lastX, lastY, lowest, highest] = [NaN, NaN, 0, 0];
-        for (let i = 0; i < count; i++) {
-            const [x, y] = [anchors[i * 2], anchors[i * 2 + 1]];
-            if (x !== lastX || y !== lastY) {
-                [lowest, highest] = anchorElevation(x, y, elevationAt);
-                if (level) highest = lowest - GROUND_CLEARANCE;
-                [lastX, lastY] = [x, y];
+        let changed = first;
+        for (let r = 0; r < runs.length; r++) {
+            const start = runs[r];
+            const end = r + 1 < runs.length ? runs[r + 1] : count;
+            let [lowest, highest] = anchorElevation(anchors[start * 2], anchors[start * 2 + 1], elevationAt);
+            if (level) highest = lowest - GROUND_CLEARANCE;
+            if (!first && Math.abs(lowest - held[r * 2]) < ANCHOR_TOLERANCE && Math.abs(highest - held[r * 2 + 1]) < ANCHOR_TOLERANCE) continue;
+            held[r * 2] = lowest;
+            held[r * 2 + 1] = highest;
+            changed = true;
+            for (let i = start; i < end; i++) {
+                elevations[i * 2] = lowest;
+                elevations[i * 2 + 1] = highest;
             }
-            elevations[i * 2] = lowest;
-            elevations[i * 2 + 1] = highest;
         }
+        this.anchorElevationKey = key;
+        if (!changed && this.anchorElevationBuffer) return this.anchorElevationBuffer;
+        this.anchorElevationRevision++;
         if (this.anchorElevationBuffer) this.anchorElevationBuffer.updateData(this.anchorElevationArray);
         else this.anchorElevationBuffer = context.createVertexBuffer(this.anchorElevationArray, anchorElevationAttributes.members, true);
-        this.anchorElevationKey = key;
         return this.anchorElevationBuffer;
     }
 

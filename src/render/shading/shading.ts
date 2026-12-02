@@ -361,7 +361,7 @@ export class Shading {
             const binders = bucket.programConfigurations.get(layer.id).binders;
             // A height that still depends on the zoom is drawn again as the zoom moves through its tile's level.
             const grows = ['fill-extrusion-height', 'fill-extrusion-base'].some(p => changesOverTileZoom(binders[p]));
-            key.push(idOf(bucket), coord.key, bucket.paintRevision, bucket.anchorElevationKey ?? '', grows ? clamp01(zoom - coord.overscaledZ) : 0);
+            key.push(idOf(bucket), coord.key, bucket.paintRevision, bucket.anchorElevationRevision, grows ? clamp01(zoom - coord.overscaledZ) : 0);
         }
         for (const caster of this.casters) key.push(caster.shadowVersion ?? NaN);
     }

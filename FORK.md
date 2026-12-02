@@ -80,6 +80,7 @@ Render tests that differ from upstream's expected images because of fork behavio
 | Parse a tile's layers as read | none | `6278321dc` (part) |
 | Labels placed less often while the camera moves | none (`MOVING_PLACEMENT_STRETCH = 2`, `MOVING_PLACEMENT_INTERVAL = 300`) | `f6bb4474e` (part), `fb9e96723` |
 | Covering tiles shared between sources | none (internal `TileManager.update(..., covers)`) | `8ad6b684c` |
+| Symbol layers indexed by source | none (internal `Style.symbolLayersForSource`) | terrain.5 |
 | Source features read a range at a time | internal `Tile.querySourceFeatures(result, {range})` returns the layer's length | `4c84caff4` |
 | Layer programs link without blocking | none (internal `Program.isReady`, `Context.programsPending`) | see below |
 | Muted layers | `Map#setLayerMuted(layerId, muted)`, runtime only | `d8ea3c430` |
@@ -1614,6 +1615,40 @@ with another `maxzoom` gets its own.
 the same parameters (tile size, zoom range, overscale behaviour).
 
 **Commits.** `8ad6b684c`.
+
+### Symbol layers indexed by source
+
+**Purpose.** Every frame, every tile manager works out how high its symbols can reach (`symbol-height-offset`) so
+the cover keeps tiles whose raised labels are still in view. Upstream finds a source's symbol layers by walking
+every layer in the style, so the cost per frame is sources × layers. Parchment's transit overlay adds a source per
+feed and several layers per feed: at Midtown with transit on (49 sources, 474 layers) the walk took ~4 ms of every
+frame. The fork keeps a per-source index of symbol layers instead.
+
+**API / style-spec surface.** None. Internal: `Style.symbolLayersForSource(sourceId): StyleLayer[]`, backed by
+`Style._symbolLayersBySource`.
+
+**Behaviour.**
+- The index maps a source id to its symbol layers. It is built on first use and dropped whenever the layer set
+  changes: `_setInitialValues`, `_createLayers`, `addLayer` and `removeLayer` set it to `null`.
+- `TileManager._updateMaxContentElevation` iterates `symbolLayersForSource(this.id)` and otherwise does exactly what
+  upstream does (hidden layers skipped, constant offsets read without touching tiles, data-driven offsets read from
+  each loaded tile's bucket, high-water mark kept). The result is identical; measured in place on every tile
+  manager of a transit-heavy style, no source's value differed.
+- Measured in Parchment (Midtown, z15, pitch 45, transit on, 4 s orbits, ABBA): 3.8–4.7 ms per frame before,
+  0.1–0.4 ms after.
+
+**Implementation in GL JS.** `src/style/style.ts` (`symbolLayersForSource` and the invalidations),
+`src/tile/tile_manager.ts` (`_updateMaxContentElevation`).
+
+**Tests.** `src/style/style.test.ts` (`Style.symbolLayersForSource`): the index follows a symbol layer added
+after load and one removed; non-symbol layers are left out. The existing `TileManager content elevation` tests
+cover the elevation result.
+
+**Native porting notes.** Check whether Native's tile cover accounts for symbol height offsets per frame at all.
+If it walks the style's layers per source to find them, index them per source and rebuild on layer add/remove,
+as here.
+
+**Commits.** terrain.5.
 
 ### Source features read a range at a time
 

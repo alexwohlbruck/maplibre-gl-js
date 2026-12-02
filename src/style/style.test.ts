@@ -3476,6 +3476,30 @@ describe('Style.getLayersOrder', () => {
     });
 });
 
+describe('Style.symbolLayersForSource', () => {
+    test('follows the layers added and removed', async () => {
+        const style = new Style(getStubMap());
+        const empty: GeoJSONSourceSpecification = {type: 'geojson', data: {type: 'FeatureCollection', features: []}};
+        style.loadJSON(createStyleJSON({
+            sources: {a: empty, b: empty},
+            layers: [
+                {id: 'labels', type: 'symbol', source: 'a'},
+                {id: 'lines', type: 'line', source: 'a'}
+            ]
+        }));
+        await style.once('style.load');
+        const ids = (source: string) => style.symbolLayersForSource(source).map((layer) => layer.id);
+        expect(ids('a')).toEqual(['labels']);
+        expect(ids('b')).toEqual([]);
+
+        style.addLayer({id: 'pins', type: 'symbol', source: 'b'});
+        expect(ids('b')).toEqual(['pins']);
+
+        style.removeLayer('labels');
+        expect(ids('a')).toEqual([]);
+    });
+});
+
 describe('Style.queryRenderedFeatures', () => {
 
     let style: Style;

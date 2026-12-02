@@ -1,6 +1,6 @@
 /**
 * MapLibre GL JS
-* @license 3-Clause BSD. Full text of license: https://github.com/maplibre/maplibre-gl-js/blob/v6.20.0-transit.1-terrain.5/LICENSE.txt
+* @license 3-Clause BSD. Full text of license: https://github.com/maplibre/maplibre-gl-js/blob/v6.20.0-transit.1-terrain.6/LICENSE.txt
 */
 // \0rolldown/runtime.js
 var __create = Object.create;
@@ -11,14 +11,12 @@ var __getProtoOf = Object.getPrototypeOf;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
 var __commonJSMin = (cb, mod) => () => (mod || (cb((mod = { exports: {} }).exports, mod, mod.exports), cb = null), mod.exports);
 var __copyProps = (to, from, except, desc) => {
-	if (from && typeof from === "object" || typeof from === "function") {
-		for (let key of __getOwnPropNames(from)) if (!__hasOwnProp.call(to, key) && key !== except) {
-			desc = __getOwnPropDesc(from, key);
-			__defProp(to, key, {
-				get: desc && desc.get && !desc.configurable ? desc.get : () => from[key],
-				enumerable: !desc || desc.enumerable
-			});
-		}
+	if (from && typeof from === "object" || typeof from === "function") for (var keys = __getOwnPropNames(from), i = 0, n = keys.length, key; i < n; i++) {
+		key = keys[i];
+		if (!__hasOwnProp.call(to, key) && key !== except) __defProp(to, key, {
+			get: ((k) => from[k]).bind(null, key),
+			enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable
+		});
 	}
 	return to;
 };
@@ -21278,8 +21276,17 @@ const FACTOR = Math.pow(2, 13);
 function addVertex$1(vertexArray, x, y, nx, ny, nz, t, e) {
 	vertexArray.emplaceBack(x, y, Math.floor(nx * FACTOR) * 2 + t, ny * FACTOR * 2, nz * FACTOR * 2, Math.round(e));
 }
+/** Metres an anchor's ground may differ by and still count as where it stood. */
+const ANCHOR_TOLERANCE = .01;
+/** The first vertex of each run of consecutive vertices sharing an anchor: a feature's, as they are added together. */
+function anchorRuns(anchors, count) {
+	const starts = [];
+	for (let i = 0; i < count; i++) if (i === 0 || anchors[i * 2] !== anchors[i * 2 - 2] || anchors[i * 2 + 1] !== anchors[i * 2 - 1]) starts.push(i);
+	return Uint32Array.from(starts);
+}
 var FillExtrusionBucket = class {
 	constructor(options) {
+		this.anchorElevationRevision = 0;
 		this.paintRevision = 0;
 		this.zoom = options.zoom;
 		this.overscaling = options.overscaling;
@@ -21355,39 +21362,45 @@ var FillExtrusionBucket = class {
 		this.anchorElevationBuffer?.destroy();
 	}
 	/**
-	* The buffer of each vertex's ground elevation, worked out again only when `key`, naming the DEM it is read
-	* from, changes. The vertex shader used to sample the DEM for every vertex of every building on every frame.
+	* The buffer of each vertex's ground elevation, read again only when `key`, naming the DEM it is read from,
+	* changes, and written again only where an anchor's ground has moved: the same ground under another name, or a
+	* change elsewhere in the tile, leaves the buffer and `anchorElevationRevision` as they were.
 	*/
 	updateAnchorElevations(context, key, reader) {
 		if (this.anchorElevationBuffer && this.anchorElevationKey === key) return this.anchorElevationBuffer;
 		const elevationAt = reader();
 		const anchors = this.centroidVertexArray.int16;
 		const count = this.centroidVertexArray.length;
-		if (!this.anchorElevationArray) {
+		const runs = this.anchorRuns ??= anchorRuns(anchors, count);
+		const first = !this.anchorElevationArray;
+		if (first) {
 			this.anchorElevationArray = new StructArrayLayout2f8();
 			this.anchorElevationArray.resize(count);
+			this.anchorRunElevations = new Float32Array(runs.length * 2);
 		}
 		const elevations = this.anchorElevationArray.float32;
+		const held = this.anchorRunElevations;
 		const level = this.ground() === "center";
-		let [lastX, lastY, lowest, highest] = [
-			NaN,
-			NaN,
-			0,
-			0
-		];
-		for (let i = 0; i < count; i++) {
-			const [x, y] = [anchors[i * 2], anchors[i * 2 + 1]];
-			if (x !== lastX || y !== lastY) {
-				[lowest, highest] = anchorElevation(x, y, elevationAt);
-				if (level) highest = lowest - 2;
-				[lastX, lastY] = [x, y];
+		let changed = first;
+		for (let r = 0; r < runs.length; r++) {
+			const start = runs[r];
+			const end = r + 1 < runs.length ? runs[r + 1] : count;
+			let [lowest, highest] = anchorElevation(anchors[start * 2], anchors[start * 2 + 1], elevationAt);
+			if (level) highest = lowest - 2;
+			if (!first && Math.abs(lowest - held[r * 2]) < ANCHOR_TOLERANCE && Math.abs(highest - held[r * 2 + 1]) < ANCHOR_TOLERANCE) continue;
+			held[r * 2] = lowest;
+			held[r * 2 + 1] = highest;
+			changed = true;
+			for (let i = start; i < end; i++) {
+				elevations[i * 2] = lowest;
+				elevations[i * 2 + 1] = highest;
 			}
-			elevations[i * 2] = lowest;
-			elevations[i * 2 + 1] = highest;
 		}
+		this.anchorElevationKey = key;
+		if (!changed && this.anchorElevationBuffer) return this.anchorElevationBuffer;
+		this.anchorElevationRevision++;
 		if (this.anchorElevationBuffer) this.anchorElevationBuffer.updateData(this.anchorElevationArray);
 		else this.anchorElevationBuffer = context.createVertexBuffer(this.anchorElevationArray, anchorElevationAttributes.members, true);
-		this.anchorElevationKey = key;
 		return this.anchorElevationBuffer;
 	}
 	ground() {
@@ -24187,7 +24200,7 @@ function interpolate(vertices, heights, runOf) {
 }
 // src/data/bucket/line_bucket.ts
 const EXTRUDE_SCALE = 63;
-const COS_HALF_SHARP_CORNER = Math.cos(37.5 * (Math.PI / 180));
+const COS_HALF_SHARP_CORNER = Math.cos(75 / 2 * (Math.PI / 180));
 const SHARP_CORNER_OFFSET = 15;
 const DEG_PER_TRIANGLE = 20;
 /**
@@ -24225,7 +24238,7 @@ function offsetNormalNearJoin(normal, offsetNormal) {
 function dashesOffsetLine(layer) {
 	return !!layer.paint.get("line-dasharray").constantOr(1) && layer.paint.get("line-offset").constantOr(1) !== 0;
 }
-const LINE_DISTANCE_SCALE = .5;
+const LINE_DISTANCE_SCALE = 1 / 2;
 const WHOLE_LINE = {
 	start: 0,
 	end: 1
@@ -27595,7 +27608,6 @@ var PbfReader = class {
 	}
 	readSVarint() {
 		const num = this.readVarint();
-		if (num < 4294967296) return num >>> 1 ^ -(num & 1);
 		return num % 2 === 1 ? (num + 1) / -2 : num / 2;
 	}
 	readBoolean() {
@@ -29253,7 +29265,7 @@ function getLineLength(line) {
 	return lineLength;
 }
 function getAngleWindowSize(shapedText, glyphSize, boxScale) {
-	return shapedText ? .6 * glyphSize * boxScale : 0;
+	return shapedText ? 3 / 5 * glyphSize * boxScale : 0;
 }
 function getShapedLabelLength(shapedText, shapedIcon) {
 	return Math.max(shapedText ? shapedText.right - shapedText.left : 0, shapedIcon ? shapedIcon.right - shapedIcon.left : 0);

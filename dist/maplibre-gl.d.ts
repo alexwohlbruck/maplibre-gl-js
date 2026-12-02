@@ -5670,6 +5670,11 @@ declare class FillExtrusionBucket implements Bucket {
   anchorElevationArray: StructArrayLayout2f8;
   anchorElevationBuffer: VertexBuffer;
   anchorElevationKey: string;
+  /** Bumped when an anchor's elevation changes: what was drawn of the bucket's ground is then stale. */
+  anchorElevationRevision: number;
+  /** The first vertex of each run of vertices sharing an anchor, and each run's lowest and highest ground. */
+  private anchorRuns;
+  private anchorRunElevations;
   /** The terrain coverage the elevations were last checked against, so an unchanged one skips the check. */
   anchorElevationIndex: TerrainCoverageIndex | null;
   indexArray: TriangleIndexArray;
@@ -5692,8 +5697,9 @@ declare class FillExtrusionBucket implements Bucket {
   upload(context: Context): void;
   destroy(): void;
   /**
-   * The buffer of each vertex's ground elevation, worked out again only when `key`, naming the DEM it is read
-   * from, changes. The vertex shader used to sample the DEM for every vertex of every building on every frame.
+   * The buffer of each vertex's ground elevation, read again only when `key`, naming the DEM it is read from,
+   * changes, and written again only where an anchor's ground has moved: the same ground under another name, or a
+   * change elsewhere in the tile, leaves the buffer and `anchorElevationRevision` as they were.
    */
   updateAnchorElevations(context: Context, key: string, reader: () => (x: number, y: number) => number): VertexBuffer;
   private ground;

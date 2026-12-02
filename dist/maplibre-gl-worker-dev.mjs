@@ -1,6 +1,6 @@
 /**
 * MapLibre GL JS
-* @license 3-Clause BSD. Full text of license: https://github.com/maplibre/maplibre-gl-js/blob/v6.20.0-transit.1-terrain.3/LICENSE.txt
+* @license 3-Clause BSD. Full text of license: https://github.com/maplibre/maplibre-gl-js/blob/v6.20.0-transit.1-terrain.5/LICENSE.txt
 */
 // \0rolldown/runtime.js
 var __create = Object.create;
@@ -11,12 +11,14 @@ var __getProtoOf = Object.getPrototypeOf;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
 var __commonJSMin = (cb, mod) => () => (mod || (cb((mod = { exports: {} }).exports, mod, mod.exports), cb = null), mod.exports);
 var __copyProps = (to, from, except, desc) => {
-	if (from && typeof from === "object" || typeof from === "function") for (var keys = __getOwnPropNames(from), i = 0, n = keys.length, key; i < n; i++) {
-		key = keys[i];
-		if (!__hasOwnProp.call(to, key) && key !== except) __defProp(to, key, {
-			get: ((k) => from[k]).bind(null, key),
-			enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable
-		});
+	if (from && typeof from === "object" || typeof from === "function") {
+		for (let key of __getOwnPropNames(from)) if (!__hasOwnProp.call(to, key) && key !== except) {
+			desc = __getOwnPropDesc(from, key);
+			__defProp(to, key, {
+				get: desc && desc.get && !desc.configurable ? desc.get : () => from[key],
+				enumerable: !desc || desc.enumerable
+			});
+		}
 	}
 	return to;
 };
@@ -24185,7 +24187,7 @@ function interpolate(vertices, heights, runOf) {
 }
 // src/data/bucket/line_bucket.ts
 const EXTRUDE_SCALE = 63;
-const COS_HALF_SHARP_CORNER = Math.cos(75 / 2 * (Math.PI / 180));
+const COS_HALF_SHARP_CORNER = Math.cos(37.5 * (Math.PI / 180));
 const SHARP_CORNER_OFFSET = 15;
 const DEG_PER_TRIANGLE = 20;
 /**
@@ -24223,7 +24225,7 @@ function offsetNormalNearJoin(normal, offsetNormal) {
 function dashesOffsetLine(layer) {
 	return !!layer.paint.get("line-dasharray").constantOr(1) && layer.paint.get("line-offset").constantOr(1) !== 0;
 }
-const LINE_DISTANCE_SCALE = 1 / 2;
+const LINE_DISTANCE_SCALE = .5;
 const WHOLE_LINE = {
 	start: 0,
 	end: 1
@@ -27593,6 +27595,7 @@ var PbfReader = class {
 	}
 	readSVarint() {
 		const num = this.readVarint();
+		if (num < 4294967296) return num >>> 1 ^ -(num & 1);
 		return num % 2 === 1 ? (num + 1) / -2 : num / 2;
 	}
 	readBoolean() {
@@ -29250,7 +29253,7 @@ function getLineLength(line) {
 	return lineLength;
 }
 function getAngleWindowSize(shapedText, glyphSize, boxScale) {
-	return shapedText ? 3 / 5 * glyphSize * boxScale : 0;
+	return shapedText ? .6 * glyphSize * boxScale : 0;
 }
 function getShapedLabelLength(shapedText, shapedIcon) {
 	return Math.max(shapedText ? shapedText.right - shapedText.left : 0, shapedIcon ? shapedIcon.right - shapedIcon.left : 0);

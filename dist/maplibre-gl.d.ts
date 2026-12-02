@@ -10429,6 +10429,9 @@ export declare class Style extends Evented<MapEventType> {
   _layers: {
     [_: string]: StyleLayer;
   };
+  _symbolLayersBySource: {
+    [source: string]: StyleLayer[];
+  } | null;
   _serializedLayers: {
     [_: string]: LayerSpecification;
   };
@@ -10470,6 +10473,11 @@ export declare class Style extends Evented<MapEventType> {
   placement: Placement;
   z: number;
   constructor(map: Map$1, options?: StyleOptions);
+  /**
+   * The symbol layers that read a source. Tile managers ask for theirs every frame, so the
+   * answer is indexed once per change to the layer set rather than found by a scan of every layer.
+   */
+  symbolLayersForSource(sourceId: string): StyleLayer[];
   private _setInitialValues;
   _rtlPluginLoaded: () => void;
   setGlobalStateProperty(name: string, value: any): this;

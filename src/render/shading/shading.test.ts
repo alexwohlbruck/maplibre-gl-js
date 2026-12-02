@@ -1,5 +1,5 @@
 import {describe, expect, test, vi} from 'vitest';
-import {Shading} from './shading.ts';
+import {Shading, changesOverTileZoom} from './shading.ts';
 
 import type {Painter} from '../painter.ts';
 import type {Style} from '../../style/style.ts';
@@ -89,5 +89,26 @@ describe('Shading', () => {
         expect(shading.wallSource()).toBeNull();
         shading.wallShader = {source: 'vec3 shade_wall(vec3 c, vec3 w, float s, float k) { return c; }'};
         expect(shading.wallSource()).toContain('#define SHADING_WALL\n');
+    });
+});
+
+describe('changesOverTileZoom', () => {
+    const binder = (zoom: number, zoomStops?: number[]) => ({zoom, expression: {zoomStops}});
+
+    test('a constant or per-feature value never does', () => {
+        expect(changesOverTileZoom(undefined)).toBe(false);
+        expect(changesOverTileZoom({value: 3})).toBe(false);
+    });
+
+    test('a zoom curve does only on tiles whose level its stops reach into', () => {
+        expect(changesOverTileZoom(binder(14, [14, 14.4]))).toBe(true);
+        expect(changesOverTileZoom(binder(13, [14, 14.4]))).toBe(false);
+        expect(changesOverTileZoom(binder(13.5, [14, 14.4]))).toBe(true);
+        expect(changesOverTileZoom(binder(15, [14, 14.4]))).toBe(false);
+        expect(changesOverTileZoom(binder(16, [14, 14.4]))).toBe(false);
+    });
+
+    test('a curve whose stops are not known is taken to', () => {
+        expect(changesOverTileZoom(binder(16))).toBe(true);
     });
 });

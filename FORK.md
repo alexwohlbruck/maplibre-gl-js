@@ -79,6 +79,7 @@ Render tests that differ from upstream's expected images because of fork behavio
 | Tile cache kept through a layer change | internal `TileManager.relayout` | `a91513a81` |
 | Parse a tile's layers as read | none | `6278321dc` (part) |
 | Labels placed less often while the camera moves | none (`MOVING_PLACEMENT_STRETCH = 2`, `MOVING_PLACEMENT_INTERVAL = 300`) | `f6bb4474e` (part), `fb9e96723` |
+| Placement interval floor | `Map#setPlacementInterval(ms \| null)`, `Map#getPlacementInterval()`, runtime only | terrain.7 |
 | Covering tiles shared between sources | none (internal `TileManager.update(..., covers)`) | `8ad6b684c` |
 | Symbol layers indexed by source | none (internal `Style.symbolLayersForSource`) | terrain.5 |
 | Source features read a range at a time | internal `Tile.querySourceFeatures(result, {range})` returns the layer's length | `4c84caff4` |
@@ -1596,6 +1597,41 @@ commit time, together with the `TransformState` / `UpdateParameters` camera-movi
 recency. Multiply the window by 2 when the transform is moving and not zooming.
 
 **Commits.** `f6bb4474e` (the `style.ts` / `placement.ts` part only).
+
+### Placement interval floor (`setPlacementInterval`)
+
+**Purpose.** The stretch above keys on `map.isMoving()`, which is true only inside a gesture or an eased camera
+move. A caller that drives the camera itself with a `jumpTo` every frame, as Parchment's navigation camera does,
+never reads as moving, so its labels were placed as often as a map at rest: once every `fadeDuration`, 100 ms in
+Parchment. Placement was 12-22 ms of each navigation frame. The caller sets a floor instead.
+
+**API / style-spec surface.** `Map#setPlacementInterval(interval: number | null): this` and
+`Map#getPlacementInterval(): number | null`. Runtime only, not part of the style. `null`, 0 and negative values
+lift the floor.
+
+**Behaviour.**
+- In `Style._updatePlacement`: `paced = floor != null && placement.commitTime + floor > now`.
+- `placementSettled = pauseablePlacement.isDone() && !paced && !placement.stillRecent(now, zoom, stretch)`. So
+  the floor is a plain minimum on the time since the last commit, independent of `fadeDuration` and of the zoom
+  adjustment in `stillRecent`, and it combines with the moving stretch by whichever waits longer.
+- It only delays the start of a new placement. One already running finishes at its usual pace, and label
+  opacities keep fading every frame.
+- `forceFullPlacement` (a layer order change, `fadeDuration === 0`) and a missing placement bypass it, as they do
+  the stretch.
+- While a placement is held back and the view has changed, the placement is still marked stale, so the map keeps
+  asking for frames as it does at rest. A caller that wants fewer frames paces them itself.
+- Setting it does not trigger a repaint or a placement.
+
+**Implementation in GL JS.** `Map._placementInterval` in `src/ui/map.ts`, read in `src/style/style.ts`.
+
+**Tests.** `src/style/style_placement_interval.test.ts`.
+
+**Native porting notes.** Next to the moving stretch in `PlacementController::placementIsRecent`: an optional
+duration on the map (`Map::setPlacementInterval`, or a `MapOptions`/`RendererFrontend` equivalent on each
+platform SDK) compared against the last commit time before the fade-based recency check.
+
+**Use in Parchment.** `maplibre.strategy.ts` sets it while the navigation camera follows the traveller and
+clears it when the user takes the camera back.
 
 ### Covering tiles shared between sources
 

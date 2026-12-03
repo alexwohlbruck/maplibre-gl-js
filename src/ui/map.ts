@@ -677,6 +677,8 @@ export class Map extends Evented<MapEventType> {
     _fadeDuration: number;
     _crossSourceCollisions: boolean;
     _isolatedCollisionLayers: ReadonlySet<string>;
+    /** Fork: see {@link Map.setPlacementInterval}. */
+    _placementInterval: number | null = null;
     _crossFadingFactor = 1;
     _collectResourceTiming: boolean;
     _renderTaskQueue: TaskQueue = new TaskQueue();
@@ -1312,6 +1314,21 @@ export class Map extends Evented<MapEventType> {
 
     /** Fork: the clip distances set with {@link Map.setNearFarZ}, or `null` while the projection computes them. */
     getNearFarZ(): NearFarZ | null { return this._camera.renderedState.nearFarZOverride; }
+
+    /**
+     * Fork: places labels at most once every `interval` milliseconds. A caller that moves the camera itself every
+     * frame with `jumpTo`, as a camera following a traveller does, never reads as moving, so its labels would be
+     * placed as often as a map at rest. `null` lifts the floor.
+     *
+     * @param interval - The least time between placements, in milliseconds, or `null`.
+     */
+    setPlacementInterval(interval: number | null): this {
+        this._placementInterval = interval && interval > 0 ? interval : null;
+        return this;
+    }
+
+    /** Fork: the floor set with {@link Map.setPlacementInterval}, or `null`. */
+    getPlacementInterval(): number | null { return this._placementInterval; }
     /**
      * Returns the map's current bearing. The bearing is the compass direction that is "up"; for example, a bearing
      * of 90° orients the map so that east is up.

@@ -2041,7 +2041,10 @@ export class Style extends Evented<MapEventType> {
         const stretch = !this.map.isMoving() ? 1 : Math.max(
             this.map.isZooming() ? 1 : MOVING_PLACEMENT_STRETCH,
             fadeDuration > 0 ? MOVING_PLACEMENT_INTERVAL / fadeDuration : 1);
-        const placementSettled = this.pauseablePlacement?.isDone() && !this.placement.stillRecent(now(), projectedCamera.zoom, stretch);
+        // A caller driving the camera frame by frame sets its own floor: its jumps never read as moving.
+        const floor = this.map._placementInterval;
+        const paced = floor != null && this.placement.commitTime + floor > now();
+        const placementSettled = this.pauseablePlacement?.isDone() && !paced && !this.placement.stillRecent(now(), projectedCamera.zoom, stretch);
 
         if (forceFullPlacement || !this.pauseablePlacement || (placementSettled && (placementInputsChanged || this.placement.stale))) {
             this._symbolPlacementTriggered = false;

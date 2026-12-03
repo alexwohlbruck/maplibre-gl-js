@@ -48417,7 +48417,9 @@ var Style = class extends Evented {
 		forceFullPlacement ||= this._layerOrderChanged || fadeDuration === 0;
 		const placementInputsChanged = symbolBucketsChanged || this._placementInputsChanged(projectedCamera, showCollisionBoxes, crossSourceCollisions);
 		const stretch = !this.map.isMoving() ? 1 : Math.max(this.map.isZooming() ? 1 : MOVING_PLACEMENT_STRETCH, fadeDuration > 0 ? MOVING_PLACEMENT_INTERVAL / fadeDuration : 1);
-		const placementSettled = this.pauseablePlacement?.isDone() && !this.placement.stillRecent(now(), projectedCamera.zoom, stretch);
+		const floor = this.map._placementInterval;
+		const paced = floor != null && this.placement.commitTime + floor > now();
+		const placementSettled = this.pauseablePlacement?.isDone() && !paced && !this.placement.stillRecent(now(), projectedCamera.zoom, stretch);
 		if (forceFullPlacement || !this.pauseablePlacement || placementSettled && (placementInputsChanged || this.placement.stale)) {
 			this._symbolPlacementTriggered = false;
 			this._placedProjectionTransition = this.projection?.transitionState;
@@ -61933,6 +61935,7 @@ var Map$1 = class extends Evented {
 	constructor(options) {
 		super();
 		this._idleTriggered = false;
+		this._placementInterval = null;
 		this._crossFadingFactor = 1;
 		this._renderTaskQueue = new TaskQueue();
 		this._controls = [];
@@ -62517,6 +62520,21 @@ var Map$1 = class extends Evented {
 	/** Fork: the clip distances set with {@link Map.setNearFarZ}, or `null` while the projection computes them. */
 	getNearFarZ() {
 		return this._camera.renderedState.nearFarZOverride;
+	}
+	/**
+	* Fork: places labels at most once every `interval` milliseconds. A caller that moves the camera itself every
+	* frame with `jumpTo`, as a camera following a traveller does, never reads as moving, so its labels would be
+	* placed as often as a map at rest. `null` lifts the floor.
+	*
+	* @param interval - The least time between placements, in milliseconds, or `null`.
+	*/
+	setPlacementInterval(interval) {
+		this._placementInterval = interval && interval > 0 ? interval : null;
+		return this;
+	}
+	/** Fork: the floor set with {@link Map.setPlacementInterval}, or `null`. */
+	getPlacementInterval() {
+		return this._placementInterval;
 	}
 	/**
 	* Returns the map's current bearing. The bearing is the compass direction that is "up"; for example, a bearing

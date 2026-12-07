@@ -14,6 +14,7 @@ import {Texture} from '../webgl/texture.ts';
 import {Color} from '@maplibre/maplibre-gl-style-spec';
 import {selectDebugSource, webglDrawFunctions, type DrawFunctions} from '../webgl/draw/index.ts';
 import {layerBlendsInShader} from '../webgl/draw/draw_layer_composite.ts';
+import {getLastDrapedLayerIndex, getTerrainFogOpacity} from '../webgl/draw/draw_fog.ts';
 import {Mesh} from './mesh.ts';
 import {FrameRenderContext, type FrameRenderData} from './frame_render_context.ts';
 import {updateFrameUniformBuffer} from '../webgl/frame_uniform_buffer.ts';
@@ -352,6 +353,9 @@ export class Painter {
         // Draw all other layers bottom-to-top.
         frameRenderContext.currentPass = 'translucent';
 
+        const fogOpacity = getTerrainFogOpacity(frameRenderContext);
+        const fogLayerIndex = fogOpacity > 0 ? getLastDrapedLayerIndex(layerIds, style._layers, projectedCamera.zoom) : -1;
+        let fogDrawn = false;
         let globeDepthRendered = false;
 
         // A line raised over the terrain is drawn after the last 3D layer, which would otherwise paint over it
@@ -365,6 +369,11 @@ export class Painter {
             const tileManager = tileManagers[layer.source];
 
             if (this.renderToTexture?.renderLayer(layer, style, frameRenderContext)) continue;
+
+            if (fogLayerIndex >= 0 && !fogDrawn && frameRenderContext.currentLayer > fogLayerIndex) {
+                this.drawFunctions.fog(frameRenderContext.terrain, fogOpacity, frameRenderContext);
+                fogDrawn = true;
+            }
 
             if (frameRenderContext.currentLayer < last3D && isLineStyleLayer(layer) && layer.isElevated()) {
                 // Underground it is drawn here, for the extrusions and custom layers after it to stand over, as over a draped line.
@@ -405,6 +414,10 @@ export class Painter {
                 frameRenderContext.elevatedPass = undefined;
                 frameRenderContext.currentLayer = current;
             }
+        }
+
+        if (fogLayerIndex >= 0 && !fogDrawn) {
+            this.drawFunctions.fog(frameRenderContext.terrain, fogOpacity, frameRenderContext);
         }
 
         // Render atmosphere, only for Globe projection

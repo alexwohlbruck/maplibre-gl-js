@@ -2,6 +2,7 @@ import {describe, test, expect, afterEach} from 'vitest';
 import {Style} from './style.ts';
 import {StubMap, createTestCamera} from '../util/test/util.ts';
 import {restoreNow, setNow} from '../util/time_control.ts';
+import {createMapStore} from '../ui/map_state.ts';
 
 describe('Map#setPlacementInterval floor', () => {
     afterEach(() => restoreNow());
@@ -9,7 +10,7 @@ describe('Map#setPlacementInterval floor', () => {
     function placedStyle() {
         const camera = createTestCamera({minZoom: 0, maxZoom: 22, minPitch: 0, maxPitch: 60, renderWorldCopies: true, width: 512, height: 512});
         const map = new StubMap() as any;
-        const style = new Style(map);
+        const style = new Style(map, createMapStore());
         style._setProjectionInternal('mercator');
         const place = () => style._updatePlacement(camera.projectedCamera, camera.context.worldCoordinateHelper, false, 100, false);
         setNow(1000);

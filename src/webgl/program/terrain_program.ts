@@ -3,18 +3,15 @@ import {
     Uniform1f,
     Uniform2f,
     Uniform4f,
-    UniformMatrix4f,
     UniformColor
 } from '../uniform_binding.ts';
 import {Color} from '@maplibre/maplibre-gl-style-spec';
 import {shadingReceiverUniforms, shadingMatrixUniforms, type ShadingReceiverUniformsType, type ShadingMatrixUniformsType} from './shading_program.ts';
-import {calculateFogBlendOpacity} from '../../style/sky.ts';
 import {sphericalToCartesian} from '../../util/util.ts';
 import {earthRadius} from '../../geo/lng_lat.ts';
 
 import type {SkyPropsPossiblyEvaluated} from '../../style/sky_properties.g.ts';
 import type {LightPropsPossiblyEvaluated} from '../../style/light_properties.g.ts';
-import type {mat4} from 'gl-matrix';
 import type {UniformValues, UniformLocations} from '../uniform_binding.ts';
 import type {Context} from '../../webgl/context.ts';
 
@@ -26,13 +23,7 @@ export type TerrainPreludeUniformsType = {
 export type TerrainUniformsType = {
     'u_texture': Uniform1i;
     'u_ele_delta': Uniform1f;
-    'u_fog_matrix': UniformMatrix4f;
     'u_fog_color': UniformColor;
-    'u_fog_ground_blend': Uniform1f;
-    'u_fog_ground_blend_opacity': Uniform1f;
-    'u_horizon_color': UniformColor;
-    'u_horizon_fog_blend': Uniform1f;
-    'u_is_globe_mode': Uniform1f;
     'u_relief': Uniform4f;
     'u_relief_scale': Uniform2f;
 } & Partial<ShadingReceiverUniformsType & ShadingMatrixUniformsType>;
@@ -82,13 +73,7 @@ const terrainPreludeUniforms = (context: Context, locations: UniformLocations): 
 const terrainUniforms = (context: Context, locations: UniformLocations): TerrainUniformsType => ({
     'u_texture': new Uniform1i(context, locations.u_texture),
     'u_ele_delta': new Uniform1f(context, locations.u_ele_delta),
-    'u_fog_matrix': new UniformMatrix4f(context, locations.u_fog_matrix),
     'u_fog_color': new UniformColor(context, locations.u_fog_color),
-    'u_fog_ground_blend': new Uniform1f(context, locations.u_fog_ground_blend),
-    'u_fog_ground_blend_opacity': new Uniform1f(context, locations.u_fog_ground_blend_opacity),
-    'u_horizon_color': new UniformColor(context, locations.u_horizon_color),
-    'u_horizon_fog_blend': new Uniform1f(context, locations.u_horizon_fog_blend),
-    'u_is_globe_mode': new Uniform1f(context, locations.u_is_globe_mode),
     'u_relief': new Uniform4f(context, locations.u_relief),
     'u_relief_scale': new Uniform2f(context, locations.u_relief_scale),
     // Set only while the map's shading lies on the terrain.
@@ -105,21 +90,11 @@ const terrainHeightUniforms = (context: Context, locations: UniformLocations): T
 
 const terrainUniformValues = (
     eleDelta: number,
-    fogMatrix: mat4,
     sky: Readonly<SkyPropsPossiblyEvaluated> | undefined,
-    pitch: number,
-    isGlobeMode: boolean,
     relief: TerrainRelief = NO_RELIEF): UniformValues<TerrainUniformsType> => ({
     'u_texture': 0,
     'u_ele_delta': eleDelta,
-    'u_fog_matrix': fogMatrix,
     'u_fog_color': sky ? sky['fog-color'] : Color.white,
-    'u_fog_ground_blend': sky ? sky['fog-ground-blend'] : 1,
-    // Set opacity to 0 when in globe mode to disable fog
-    'u_fog_ground_blend_opacity': isGlobeMode ? 0 : (sky ? calculateFogBlendOpacity(pitch) : 0),
-    'u_horizon_color': sky ? sky['horizon-color'] : Color.white,
-    'u_horizon_fog_blend': sky ? sky['horizon-fog-blend'] : 1,
-    'u_is_globe_mode': isGlobeMode ? 1 : 0,
     'u_relief': relief.light,
     'u_relief_scale': relief.scale
 });

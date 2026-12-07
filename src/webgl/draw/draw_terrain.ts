@@ -60,9 +60,8 @@ function drawTerrain(painter: Painter, terrain: Terrain, tiles: Tile[], frameRen
         context.activeTexture.set(gl.TEXTURE0);
         texture.bind(gl.LINEAR, gl.CLAMP_TO_EDGE, gl.LINEAR_MIPMAP_LINEAR);
         const eleDelta = terrain.getSkirtLength(projectedCamera.zoom);
-        const fogMatrix = getCameraMath(projectedCamera).calculateFogMatrix(projectedCamera, tile.tileID.toUnwrapped());
         const relief = terrainRelief(frameRenderContext.data.light, projectedCamera.bearingInRadians, terrain.shading, tile.tileID.canonical);
-        const terrainValues = terrainUniformValues(eleDelta, fogMatrix, frameRenderContext.data.sky, projectedCamera.pitch, isRenderingGlobe, relief);
+        const terrainValues = terrainUniformValues(eleDelta, frameRenderContext.data.sky, relief);
         const uniformValues = shading ?
             {...terrainValues, ...shade, 'u_sun_matrix': shading.sunMatrix(tile.tileID), 'u_occlusion_matrix': shading.occlusionMatrix(tile.tileID)} :
             terrainValues;

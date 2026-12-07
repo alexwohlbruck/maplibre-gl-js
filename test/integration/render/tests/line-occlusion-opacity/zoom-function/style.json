@@ -1,0 +1,166 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 256,
+      "description": "line-occlusion-opacity as a zoom expression: 0.85 at zoom 17."
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 17,
+  "pitch": 60,
+  "bearing": 20,
+  "sources": {
+    "line": {
+      "type": "geojson",
+      "lineMetrics": false,
+      "data": {
+        "type": "Feature",
+        "properties": {},
+        "geometry": {
+          "type": "LineString",
+          "coordinates": [
+            [
+              0,
+              -0.0008
+            ],
+            [
+              0,
+              0.0014
+            ],
+            [
+              0.0006,
+              0.0014
+            ]
+          ]
+        }
+      }
+    },
+    "buildings": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "height": 30
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.00025,
+                    0.0002
+                  ],
+                  [
+                    0.00025,
+                    0.0002
+                  ],
+                  [
+                    0.00025,
+                    0.0005
+                  ],
+                  [
+                    -0.00025,
+                    0.0005
+                  ],
+                  [
+                    -0.00025,
+                    0.0002
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "height": 60
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    0.0002,
+                    0.0009
+                  ],
+                  [
+                    0.0005,
+                    0.0009
+                  ],
+                  [
+                    0.0005,
+                    0.0011
+                  ],
+                  [
+                    0.0002,
+                    0.0011
+                  ],
+                  [
+                    0.0002,
+                    0.0009
+                  ]
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#f4f1ea"
+      }
+    },
+    {
+      "id": "line",
+      "type": "line",
+      "source": "line",
+      "layout": {
+        "line-cap": "round",
+        "line-join": "round"
+      },
+      "paint": {
+        "line-width": 14,
+        "line-color": "#1d6fe0",
+        "line-occlusion-opacity": [
+          "interpolate",
+          [
+            "linear"
+          ],
+          [
+            "zoom"
+          ],
+          0,
+          0,
+          20,
+          1
+        ]
+      }
+    },
+    {
+      "id": "buildings",
+      "type": "fill-extrusion",
+      "source": "buildings",
+      "paint": {
+        "fill-extrusion-color": "#9a9a9a",
+        "fill-extrusion-height": [
+          "get",
+          "height"
+        ],
+        "fill-extrusion-opacity": 1
+      }
+    }
+  ]
+}

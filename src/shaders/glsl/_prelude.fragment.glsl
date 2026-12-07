@@ -54,6 +54,11 @@ void elevated_line_fragment(highp vec2 tile_pos, float lift) {
 }
 #endif
 
+#ifdef LINE_OCCLUDED
+// `line-occlusion-opacity`, for the pass that draws the parts of a line 3D features hide.
+uniform lowp float u_occlusion_opacity;
+#endif
+
 #ifdef TILE_FADE
 // How far a tile's content has faded in since it first drew, 0-1; see tile_fade.ts.
 uniform lowp float u_tile_fade;

@@ -129,7 +129,8 @@ const WHOLE_LINE: LineClips = {start: 0, end: 1};
 // The maximum line distance, in tile units, that fits in the buffer.
 const MAX_LINE_DISTANCE = Math.pow(2, LINE_DISTANCE_BUFFER_BITS - 1) / LINE_DISTANCE_SCALE;
 
-// Cells per tile an elevated line is cut at, so that off the draped texture it still follows the terrain.
+// Cells per tile an elevated line, or one whose hidden parts are drawn, is cut at, so that off the draped texture it
+// still follows the terrain.
 const ELEVATED_GRANULARITY = 64;
 // How far from a run's path a vertex of its line may lie and still take its height.
 const ELEVATION_REACH_METERS = 4;
@@ -204,6 +205,8 @@ export class LineBucket implements Bucket {
     offsetValue: number = 0;
     // Whether the layers draw off the ground with `line-elevation-profile`, each vertex's height in the ext buffer.
     elevated: boolean;
+    /** Whether a layer draws the parts of the line 3D features hide, which under terrain are found off the drape. */
+    occluded: boolean;
     // The current feature's profile, and where the vertex being added is drawn: metres, plus this much of the terrain.
     elevationRuns: ElevationRun[];
     vertexHeight: number;
@@ -248,6 +251,7 @@ export class LineBucket implements Bucket {
 
         const profile = this.layers[0].layout.get('line-elevation-profile');
         this.elevated = !profile.isConstant() || !!profile.constantOr('');
+        this.occluded = this.layers.some(layer => layer.paint.get('line-occlusion-opacity') > 0);
         this.vertexHeight = 0;
         this.vertexGround = 1;
         this.tangentX = 1;
@@ -415,7 +419,7 @@ export class LineBucket implements Bucket {
 
         // First, subdivide the line if needed (mostly for globe rendering)
         const granularity = canonical ? subdivisionGranularity.line.getGranularityForZoomLevel(canonical.z) : 1;
-        vertices = subdivideVertexLine(vertices, this.elevated ? Math.max(granularity, ELEVATED_GRANULARITY) : granularity);
+        vertices = subdivideVertexLine(vertices, this.elevated || this.occluded ? Math.max(granularity, ELEVATED_GRANULARITY) : granularity);
         let heights: number[] | null = null;
         let ground: number[] | null = null;
         if (this.elevated) ({vertices, heights, ground} = elevateLine(vertices, this.elevationRuns, canonical ? ELEVATION_REACH_METERS * getTileUnitsForMeters(1, canonical) : 0));

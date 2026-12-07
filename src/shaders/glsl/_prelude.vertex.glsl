@@ -197,6 +197,15 @@ layout(std140) uniform FrameUBO {
     highp float u_pitch;
 };
 
+#ifdef LINE_ELEVATION
+// A line's height: its profile's plus its share of the terrain, or for a draped line (`LINE_GROUND`) the terrain alone.
+#ifdef LINE_GROUND
+#define line_elevation(ground) (ground)
+#else
+#define line_elevation(ground) (a_elevation.x * u_terrain_exaggeration + a_elevation.y * (ground))
+#endif
+#endif
+
 #ifdef HORIZON_FADE
 // 1 near the camera, easing to 0 between 2.5 and 5 times the map centre's distance, which only steep pitches reach.
 float horizon_fade(highp float depth) {

@@ -28,6 +28,21 @@ terrain['shading'] ||= {
 const layoutLine = (v8 as any).layout_line;
 const paintLine = (v8 as any).paint_line;
 
+// Mapbox GL's property of the same name and semantics.
+paintLine['line-occlusion-opacity'] ||= {
+    'type': 'number',
+    'default': 0,
+    'minimum': 0,
+    'maximum': 1,
+    'transition': true,
+    'doc': 'Opacity multiplier (multiplies `line-opacity`) of the parts of the line hidden behind 3D features nearer the camera: fill extrusions, 3D custom layers and the terrain. 0 hides them, 1 draws them as the rest of the line.',
+    'expression': {
+        'interpolated': true,
+        'parameters': ['zoom']
+    },
+    'property-type': 'data-constant'
+};
+
 // The line counterpart of `fill-extrusion-rounded-corner-distance`: polygon
 // outlines are rounded with the same code and in the same units, so an
 // outline drawn over a rounded extrusion follows its corners exactly.

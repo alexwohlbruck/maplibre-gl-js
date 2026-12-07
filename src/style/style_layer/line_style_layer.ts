@@ -4,7 +4,7 @@ import {polygonIntersectsBufferedMultiLine} from '../../util/intersection_tests.
 import {getMaximumPaintValue, translateDistance, translate, offsetLine} from '../query_utils.ts';
 import properties, {type LineLayoutPropsPossiblyEvaluated, type LinePaintPropsPossiblyEvaluated} from './line_style_layer_properties.g.ts';
 import {EvaluationParameters} from '../evaluation_parameters.ts';
-import {type Transitionable, type Transitioning, type Layout, type PossiblyEvaluated, DataDrivenProperty, type PossiblyEvaluatedPropertyValue} from '../properties.ts';
+import {type Transitionable, type Transitioning, type Layout, type PossiblyEvaluated, DataDrivenProperty, type PossiblyEvaluatedPropertyValue, type PropertyValue} from '../properties.ts';
 import {isZoomExpression, Step, type Feature, type FeatureState, type StylePropertyExpression} from '@maplibre/maplibre-gl-style-spec';
 
 import type {LayerSpecification} from '@maplibre/maplibre-gl-style-spec';
@@ -89,6 +89,18 @@ export class LineStyleLayer extends StyleLayer {
     isElevated(): boolean {
         const profile = this.layout.get('line-elevation-profile');
         return !profile.isConstant() || !!profile.constantOr('');
+    }
+
+    /** The opacity the parts of the line hidden behind 3D features are drawn at; 0 when they are not drawn. */
+    occlusionOpacity(): number {
+        if (this.isElevated() && this.paint.get('line-depth-occlusion-factor') === 0) return 0;
+        return this.paint.get('line-occlusion-opacity');
+    }
+
+    /** Rebuilds the tiles when the hidden parts start or stop being drawn, since the bucket is then cut finer. */
+    override _paintPropertyRequiresRelayout<T, R>(name: string, oldValue: PropertyValue<T, R>, newValue: PropertyValue<T, R>): boolean {
+        const drawn = (value: PropertyValue<T, R>) => value.value !== undefined && value.value !== 0;
+        return name === 'line-occlusion-opacity' && drawn(oldValue) !== drawn(newValue);
     }
 
     recalculate(parameters: EvaluationParameters, availableImages: string[]): void {

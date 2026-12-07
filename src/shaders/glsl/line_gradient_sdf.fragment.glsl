@@ -76,6 +76,10 @@ void main() {
     fragColor *= u_tile_fade;
 #endif
 
+#ifdef LINE_OCCLUDED
+    fragColor *= u_occlusion_opacity;
+#endif
+
 #ifdef OVERDRAW_INSPECTOR
     fragColor = vec4(1.0);
 #endif

@@ -1,0 +1,167 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 256,
+      "description": "With 3D terrain, a line with an elevation profile draws the parts nearer 3D features hide at line-occlusion-opacity."
+    }
+  },
+  "center": [
+    35.38,
+    31.550800000000002
+  ],
+  "zoom": 16.5,
+  "pitch": 50,
+  "bearing": 20,
+  "sources": {
+    "terrain": {
+      "type": "raster-dem",
+      "tiles": [
+        "local://tiles/terrain/{z}-{x}-{y}.terrain.png"
+      ],
+      "minzoom": 7,
+      "maxzoom": 12,
+      "tileSize": 256
+    },
+    "line": {
+      "type": "geojson",
+      "data": {
+        "type": "Feature",
+        "properties": {},
+        "geometry": {
+          "type": "LineString",
+          "coordinates": [
+            [
+              35.38,
+              31.5484
+            ],
+            [
+              35.38,
+              31.5526
+            ],
+            [
+              35.3812,
+              31.5526
+            ]
+          ]
+        }
+      }
+    },
+    "buildings": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "height": 40
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    35.3795,
+                    31.5503
+                  ],
+                  [
+                    35.380500000000005,
+                    31.5503
+                  ],
+                  [
+                    35.380500000000005,
+                    31.550800000000002
+                  ],
+                  [
+                    35.3795,
+                    31.550800000000002
+                  ],
+                  [
+                    35.3795,
+                    31.5503
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "height": 80
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    35.3804,
+                    31.5517
+                  ],
+                  [
+                    35.381,
+                    31.5517
+                  ],
+                  [
+                    35.381,
+                    31.5521
+                  ],
+                  [
+                    35.3804,
+                    31.5521
+                  ],
+                  [
+                    35.3804,
+                    31.5517
+                  ]
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#f4f1ea"
+      }
+    },
+    {
+      "id": "line",
+      "type": "line",
+      "source": "line",
+      "layout": {
+        "line-cap": "round",
+        "line-join": "round",
+        "line-elevation-profile": "~"
+      },
+      "paint": {
+        "line-width": 14,
+        "line-color": "#1d6fe0",
+        "line-occlusion-opacity": 0.5
+      }
+    },
+    {
+      "id": "buildings",
+      "type": "fill-extrusion",
+      "source": "buildings",
+      "paint": {
+        "fill-extrusion-color": "#9a9a9a",
+        "fill-extrusion-height": [
+          "get",
+          "height"
+        ],
+        "fill-extrusion-opacity": 1
+      }
+    }
+  ],
+  "terrain": {
+    "source": "terrain",
+    "exaggeration": 1
+  }
+}

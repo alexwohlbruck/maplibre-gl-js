@@ -29,8 +29,11 @@ import type {Shading} from './shading/shading.ts';
 
 export type RenderPass = 'offscreen' | 'opaque' | 'translucent';
 
-/** Which part of an elevated line to draw: under the terrain at its place in the style, or over it once the 3D layers are drawn. */
-export type ElevatedPass = 'underground' | 'overground';
+/**
+ * Which part of an elevated line to draw: under the terrain at its place in the style, or over it once the 3D layers
+ * are drawn. `occluded` draws, for any line with a `line-occlusion-opacity`, the parts the 3D features hide.
+ */
+export type ElevatedPass = 'underground' | 'overground' | 'occluded';
 
 /** The code a projection adds to every shader, and the name that tells its programs apart. */
 export type ProjectionShaderVariant = {

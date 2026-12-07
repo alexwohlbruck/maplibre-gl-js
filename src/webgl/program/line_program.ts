@@ -10,19 +10,24 @@ import type {LineAtlas} from '../../render/line_atlas.ts';
 import type {CrossfadeParameters} from '../../style/evaluation_parameters.ts';
 import type {ProjectedCamera} from '../../camera/projected_camera.ts';
 
-export type LineUniformsType = {
+/** Read only by a `LINE_OCCLUDED` program, which draws the parts of a line 3D features hide. */
+type LineOcclusionUniformsType = {
+    'u_occlusion_opacity': Uniform1f;
+};
+
+export type LineUniformsType = LineOcclusionUniformsType & {
     'u_translation': Uniform2f;
     'u_ratio': Uniform1f;
 };
 
-export type LineGradientUniformsType = {
+export type LineGradientUniformsType = LineOcclusionUniformsType & {
     'u_translation': Uniform2f;
     'u_ratio': Uniform1f;
     'u_image': Uniform1i;
     'u_image_height': Uniform1f;
 };
 
-export type LinePatternUniformsType = {
+export type LinePatternUniformsType = LineOcclusionUniformsType & {
     'u_translation': Uniform2f;
     'u_texsize': Uniform2f;
     'u_ratio': Uniform1f;
@@ -31,7 +36,7 @@ export type LinePatternUniformsType = {
     'u_fade': Uniform1f;
 };
 
-export type LineSDFUniformsType = {
+export type LineSDFUniformsType = LineOcclusionUniformsType & {
     'u_translation': Uniform2f;
     'u_ratio': Uniform1f;
     'u_tileratio': Uniform1f;
@@ -43,7 +48,7 @@ export type LineSDFUniformsType = {
     'u_lineatlas_height': Uniform1f;
 };
 
-export type LineGradientSDFUniformsType = {
+export type LineGradientSDFUniformsType = LineOcclusionUniformsType & {
     'u_translation': Uniform2f;
     'u_ratio': Uniform1f;
     'u_image': Uniform1i;
@@ -58,11 +63,13 @@ export type LineGradientSDFUniformsType = {
 };
 
 const lineUniforms = (context: Context, locations: UniformLocations): LineUniformsType => ({
+    'u_occlusion_opacity': new Uniform1f(context, locations.u_occlusion_opacity),
     'u_translation': new Uniform2f(context, locations.u_translation),
     'u_ratio': new Uniform1f(context, locations.u_ratio),
 });
 
 const lineGradientUniforms = (context: Context, locations: UniformLocations): LineGradientUniformsType => ({
+    'u_occlusion_opacity': new Uniform1f(context, locations.u_occlusion_opacity),
     'u_translation': new Uniform2f(context, locations.u_translation),
     'u_ratio': new Uniform1f(context, locations.u_ratio),
     'u_image': new Uniform1i(context, locations.u_image),
@@ -70,6 +77,7 @@ const lineGradientUniforms = (context: Context, locations: UniformLocations): Li
 });
 
 const linePatternUniforms = (context: Context, locations: UniformLocations): LinePatternUniformsType => ({
+    'u_occlusion_opacity': new Uniform1f(context, locations.u_occlusion_opacity),
     'u_translation': new Uniform2f(context, locations.u_translation),
     'u_texsize': new Uniform2f(context, locations.u_texsize),
     'u_ratio': new Uniform1f(context, locations.u_ratio),
@@ -79,6 +87,7 @@ const linePatternUniforms = (context: Context, locations: UniformLocations): Lin
 });
 
 const lineSDFUniforms = (context: Context, locations: UniformLocations): LineSDFUniformsType => ({
+    'u_occlusion_opacity': new Uniform1f(context, locations.u_occlusion_opacity),
     'u_translation': new Uniform2f(context, locations.u_translation),
     'u_ratio': new Uniform1f(context, locations.u_ratio),
     'u_image': new Uniform1i(context, locations.u_image),
@@ -91,6 +100,7 @@ const lineSDFUniforms = (context: Context, locations: UniformLocations): LineSDF
 });
 
 const lineGradientSDFUniforms = (context: Context, locations: UniformLocations): LineGradientSDFUniformsType => ({
+    'u_occlusion_opacity': new Uniform1f(context, locations.u_occlusion_opacity),
     'u_translation': new Uniform2f(context, locations.u_translation),
     'u_ratio': new Uniform1f(context, locations.u_ratio),
     'u_image': new Uniform1i(context, locations.u_image),
@@ -113,6 +123,7 @@ const lineUniformValues = (
     return {
         'u_translation': calculateTranslation(projectedCamera, tile, layer),
         'u_ratio': ratioScale / pixelsToTileUnits(tile, 1, projectedCamera.zoom),
+        'u_occlusion_opacity': 1,
     };
 };
 
@@ -143,6 +154,7 @@ const linePatternUniformValues = (
         'u_image': 0,
         'u_scale': [tileZoomRatio, crossfade.fromScale, crossfade.toScale],
         'u_fade': crossfade.t,
+        'u_occlusion_opacity': 1,
     };
 };
 

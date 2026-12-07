@@ -167,17 +167,34 @@ export function drawLine(painter: Painter, tileManager: TileManager, layer: Line
     for (const pass of passes) drawLineTiles(painter, tileManager, layer, coords, frameRenderContext, pass);
 }
 
-type LinePass = 'flat' | 'underground' | 'overground' | 'unoccluded';
+type LinePass = 'flat' | 'underground' | 'overground' | 'unoccluded' | 'occluded';
 
 /**
  * How a line is drawn now. An elevated one is drawn underground with no depth test, so the terrain over it does not hide
  * it but what stands on the ground still may, and over the ground tested against the depth of everything 3D. One
- * that is never occluded is drawn whole, untested, last.
+ * that is never occluded is drawn whole, untested, last. The painter asks for the `occluded` pass on its own.
  */
 function linePasses(layer: LineStyleLayer, frameRenderContext: FrameRenderContext): LinePass[] {
+    if (frameRenderContext.elevatedPass === 'occluded') return ['occluded'];
     if (!layer.isElevated() || !frameRenderContext.terrain) return ['flat'];
     if (layer.paint.get('line-depth-occlusion-factor') === 0) return frameRenderContext.elevatedPass === 'underground' ? [] : ['unoccluded'];
     return frameRenderContext.elevatedPass ? [frameRenderContext.elevatedPass] : ['underground', 'overground'];
+}
+
+/**
+ * Flat lines test against the depth of their sublayer, 3D ones against the 3D depth range. The `occluded` pass draws
+ * only where something nearer is already in the depth buffer: a flat line is put at the far end of the 3D range, so
+ * only 3D features pass, never the 2D layers over it.
+ */
+function lineDepthMode(pass: LinePass, terrain: boolean, frameRenderContext: FrameRenderContext): Readonly<DepthMode> {
+    const gl = frameRenderContext.context.gl;
+    const range3D = frameRenderContext.depthRangeFor3D;
+    switch (pass) {
+        case 'flat': return frameRenderContext.getDepthModeForSublayer(0, DepthMode.ReadOnly);
+        case 'overground': return new DepthMode(gl.LEQUAL, DepthMode.ReadOnly, range3D);
+        case 'occluded': return new DepthMode(gl.GREATER, DepthMode.ReadOnly, terrain ? range3D : [range3D[1], range3D[1]]);
+        default: return DepthMode.disabled;
+    }
 }
 
 function drawLineTiles(
@@ -189,15 +206,18 @@ function drawLineTiles(
     pass: LinePass
 ) {
     // Raised off the terrain, a line is drawn in 3D among the extrusions and custom layers rather than draped.
-    const elevated = pass !== 'flat';
-    const depthMode = pass === 'flat' ? frameRenderContext.getDepthModeForSublayer(0, DepthMode.ReadOnly) :
-        pass === 'overground' ? new DepthMode(frameRenderContext.context.gl.LEQUAL, DepthMode.ReadOnly, frameRenderContext.depthRangeFor3D) :
-            DepthMode.disabled;
+    // Its hidden parts are found in 3D too; a draped line is laid on the ground for that.
+    const terrain = !!frameRenderContext.terrain;
+    const elevated = pass === 'occluded' ? terrain : pass !== 'flat';
+    const ground = pass === 'occluded' && terrain && !layer.isElevated();
+    const depthMode = lineDepthMode(pass, terrain, frameRenderContext);
     const defines = [...horizonFadeDefines(layer), ...tileFadeDefines(layer), ...(!elevated ? [] : [
         '#define LINE_ELEVATION',
-        ...(layer.paint.get('line-pitch-alignment') === 'viewport' ? ['#define LINE_VIEWPORT'] : []),
-        ...(pass === 'underground' ? ['#define LINE_UNDERGROUND'] : pass === 'overground' ? ['#define LINE_OVERGROUND'] : []),
-    ])];
+        ...(ground ? ['#define LINE_GROUND'] : []),
+        ...(!ground && layer.paint.get('line-pitch-alignment') === 'viewport' ? ['#define LINE_VIEWPORT'] : []),
+        ...(pass === 'underground' ? ['#define LINE_UNDERGROUND'] : pass === 'overground' || (pass === 'occluded' && !ground) ? ['#define LINE_OVERGROUND'] : []),
+    ]), ...(pass === 'occluded' ? ['#define LINE_OCCLUDED'] : [])];
+    const occlusionOpacity = pass === 'occluded' ? layer.occlusionOpacity() : 1;
     const colorMode = frameRenderContext.colorModeForRenderPass();
 
     const dasharrayProperty = layer.paint.get('line-dasharray');
@@ -235,7 +255,7 @@ function drawLineTiles(
         const bucket: LineBucket = (tile.getBucket(layer) as any);
         if (!bucket) continue;
         // A bucket parsed before the layer took its profile has no heights to draw with.
-        if (elevated && !bucket.layoutVertexBuffer2) continue;
+        if (elevated && !ground && !bucket.layoutVertexBuffer2) continue;
 
         const programConfiguration = bucket.programConfigurations.get(layer.id);
         const prevProgram = context.program.get();
@@ -279,6 +299,7 @@ function drawLineTiles(
         } else {
             uniformValues = lineUniformValues(projectedCamera, tile, layer, pixelRatio);
         }
+        uniformValues = {...uniformValues, 'u_occlusion_opacity': occlusionOpacity};
 
         // The tile's clipping mask lies flat at sea level; an elevated line clips itself to its tile instead.
         const stencil = elevated ? StencilMode.disabled : frameRenderContext.stencilModeForClipping(coord);

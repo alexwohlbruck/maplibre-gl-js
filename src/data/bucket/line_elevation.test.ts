@@ -85,8 +85,8 @@ describe('elevateLine', () => {
 });
 
 describe('LineBucket elevation', () => {
-    function bucketFor(layout: Record<string, unknown>) {
-        const layer = new LineStyleLayer({id: 'l', type: 'line', layout} as LayerSpecification, {});
+    function bucketFor(layout: Record<string, unknown>, paint: Record<string, unknown> = {}) {
+        const layer = new LineStyleLayer({id: 'l', type: 'line', layout, paint} as LayerSpecification, {});
         layer.recalculate({zoom: 0, zoomHistory: {} as ZoomHistory} as EvaluationParameters, []);
         return new LineBucket({layers: [layer], zoom: 0} as BucketParameters<LineStyleLayer>);
     }
@@ -114,5 +114,14 @@ describe('LineBucket elevation', () => {
         expect(bucket.layers[0].isElevated()).toBe(false);
         bucket.addFeature({type: 2, properties: {}} as unknown as BucketFeature, [[new Point(0, 0), new Point(10, 10)]], 0, world, {}, {}, SubdivisionGranularitySetting.noSubdivision);
         expect(bucket.layoutVertexArray2).toHaveLength(0);
+    });
+
+    test('cuts a line whose hidden parts are drawn as finely as an elevated one, so it can follow the terrain', () => {
+        const vertices = (paint: Record<string, unknown>) => {
+            const bucket = bucketFor({}, paint);
+            bucket.addFeature({type: 2, properties: {}} as unknown as BucketFeature, [[new Point(0, EXTENT / 2), new Point(EXTENT, EXTENT / 2)]], 0, world, {}, {}, SubdivisionGranularitySetting.noSubdivision);
+            return bucket.layoutVertexArray.length;
+        };
+        expect(vertices({'line-occlusion-opacity': 0.5})).toBeGreaterThan(vertices({}) * 16);
     });
 });

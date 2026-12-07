@@ -360,13 +360,30 @@ export class Painter {
 
         // A line raised over the terrain is drawn after the last 3D layer, which would otherwise paint over it
         // wherever it stands in front: the depth buffer then holds everything that may hide it.
-        const last3D = frameRenderContext.terrain ? layerIds.findLastIndex(id => !style._layers[id].isHidden(projectedCamera.zoom) && style._layers[id].is3D()) : -1;
+        const lastVisible3D = layerIds.findLastIndex(id => !style._layers[id].isHidden(projectedCamera.zoom) && style._layers[id].is3D());
+        const last3D = frameRenderContext.terrain ? lastVisible3D : -1;
         const deferred: number[] = [];
+        // Lines whose hidden parts show through, drawn once the depth buffer holds whatever hides them and the line itself.
+        const occluded: number[] = [];
+        const drawOccluded = (before: number) => {
+            const current = frameRenderContext.currentLayer;
+            frameRenderContext.elevatedPass = 'occluded';
+            while (occluded.length && Math.max(occluded[0], lastVisible3D) < before) {
+                frameRenderContext.currentLayer = occluded.shift();
+                const line = style._layers[layerIds[frameRenderContext.currentLayer]];
+                if (!frameRenderContext.terrain) frameRenderContext.renderTileClippingMasks(line, coordsAscending[line.source]);
+                this.renderLayer(this, tileManagers[line.source], line, coordsDescending[line.source], frameRenderContext);
+            }
+            frameRenderContext.elevatedPass = undefined;
+            frameRenderContext.currentLayer = current;
+        };
 
         for (frameRenderContext.currentLayer = 0; frameRenderContext.currentLayer < layerIds.length; frameRenderContext.currentLayer++) {
             const layer = style._layers[layerIds[frameRenderContext.currentLayer]];
             if (layer.isHidden(projectedCamera.zoom)) continue;
             const tileManager = tileManagers[layer.source];
+
+            if (!data.isRenderingGlobe && isLineStyleLayer(layer) && layer.occlusionOpacity() > 0) occluded.push(frameRenderContext.currentLayer);
 
             if (this.renderToTexture?.renderLayer(layer, style, frameRenderContext)) continue;
 
@@ -374,6 +391,8 @@ export class Painter {
                 this.drawFunctions.fog(frameRenderContext.terrain, fogOpacity, frameRenderContext);
                 fogDrawn = true;
             }
+
+            drawOccluded(frameRenderContext.currentLayer);
 
             if (frameRenderContext.currentLayer < last3D && isLineStyleLayer(layer) && layer.isElevated()) {
                 // Underground it is drawn here, for the extrusions and custom layers after it to stand over, as over a draped line.
@@ -419,6 +438,8 @@ export class Painter {
         if (fogLayerIndex >= 0 && !fogDrawn) {
             this.drawFunctions.fog(frameRenderContext.terrain, fogOpacity, frameRenderContext);
         }
+
+        drawOccluded(Infinity);
 
         // Render atmosphere, only for Globe projection
         if (data.isRenderingGlobe) {

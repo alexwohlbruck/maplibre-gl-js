@@ -50,6 +50,29 @@ describe('LineStyleLayer', () => {
         expect(lineLayer.gradientVersion).toBeGreaterThan(gradientVersion);
     });
 
+    describe('line-occlusion-opacity', () => {
+        test('relays the tiles out only when the hidden parts start or stop being drawn', () => {
+            const lineLayer = createStyleLayer(createLineLayer(), {}) as LineStyleLayer;
+            expect(lineLayer.setPaintProperty('line-occlusion-opacity', 0.5)).toBe(true);
+            expect(lineLayer.setPaintProperty('line-occlusion-opacity', 0.8)).toBe(false);
+            expect(lineLayer.setPaintProperty('line-occlusion-opacity', 0)).toBe(true);
+            expect(lineLayer.setPaintProperty('line-width', 4)).toBe(false);
+        });
+
+        test('draws nothing hidden for an elevated line that is never occluded', () => {
+            const occlusion = (factor: number) => {
+                const lineLayer = createStyleLayer(createLineLayer({
+                    layout: {'line-elevation-profile': '~'},
+                    paint: {'line-occlusion-opacity': 0.5, 'line-depth-occlusion-factor': factor},
+                }), {}) as LineStyleLayer;
+                lineLayer.recalculate({zoom: 0, zoomHistory: {}} as any, undefined);
+                return lineLayer.occlusionOpacity();
+            };
+            expect(occlusion(0)).toBe(0);
+            expect(occlusion(1)).toBe(0.5);
+        });
+    });
+
     describe('variable line-offset (line-progress)', () => {
         function layerWithOffset(offset?: any): LineStyleLayer {
             const layer = createStyleLayer({

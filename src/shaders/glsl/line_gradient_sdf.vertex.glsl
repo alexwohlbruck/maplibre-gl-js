@@ -134,7 +134,7 @@ void main() {
     #ifdef LINE_ELEVATION
         // Its height plus its share of the terrain under it; the fragment shader keeps an underground stretch in sight.
         float ground = get_elevation(pos);
-        float elevation = a_elevation.x * u_terrain_exaggeration + a_elevation.y * ground;
+        float elevation = line_elevation(ground);
         #ifdef LINE_VIEWPORT
             vec2 centre = pos + u_translation;
             vec4 projected_no_extrude = projectTileFor3D(centre, elevation);

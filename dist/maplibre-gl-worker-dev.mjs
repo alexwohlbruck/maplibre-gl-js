@@ -1,6 +1,6 @@
 /**
 * MapLibre GL JS
-* @license 3-Clause BSD. Full text of license: https://github.com/maplibre/maplibre-gl-js/blob/v6.20.0-transit.1-terrain.6/LICENSE.txt
+* @license 3-Clause BSD. Full text of license: https://github.com/maplibre/maplibre-gl-js/blob/v6.20.0-transit.1-terrain.7/LICENSE.txt
 */
 // \0rolldown/runtime.js
 var __create = Object.create;
@@ -11,12 +11,14 @@ var __getProtoOf = Object.getPrototypeOf;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
 var __commonJSMin = (cb, mod) => () => (mod || (cb((mod = { exports: {} }).exports, mod, mod.exports), cb = null), mod.exports);
 var __copyProps = (to, from, except, desc) => {
-	if (from && typeof from === "object" || typeof from === "function") for (var keys = __getOwnPropNames(from), i = 0, n = keys.length, key; i < n; i++) {
-		key = keys[i];
-		if (!__hasOwnProp.call(to, key) && key !== except) __defProp(to, key, {
-			get: ((k) => from[k]).bind(null, key),
-			enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable
-		});
+	if (from && typeof from === "object" || typeof from === "function") {
+		for (let key of __getOwnPropNames(from)) if (!__hasOwnProp.call(to, key) && key !== except) {
+			desc = __getOwnPropDesc(from, key);
+			__defProp(to, key, {
+				get: desc && desc.get && !desc.configurable ? desc.get : () => from[key],
+				enumerable: !desc || desc.enumerable
+			});
+		}
 	}
 	return to;
 };
@@ -1635,18 +1637,6 @@ var v8_default = {
 				]
 			},
 			"property-type": "data-driven"
-		},
-		"fill-extrusion-layer-opacity": {
-			"type": "number",
-			"default": 1,
-			"minimum": 0,
-			"maximum": 1,
-			"transition": true,
-			"expression": {
-				"interpolated": true,
-				"parameters": ["zoom", "global-state"]
-			},
-			"property-type": "data-constant"
 		},
 		"fill-extrusion-color": {
 			"type": "color",
@@ -9942,6 +9932,19 @@ terrain["shading"] ||= {
 };
 const layoutLine = latest.layout_line;
 const paintLine = latest.paint_line;
+paintLine["line-occlusion-opacity"] ||= {
+	"type": "number",
+	"default": 0,
+	"minimum": 0,
+	"maximum": 1,
+	"transition": true,
+	"doc": "Opacity multiplier (multiplies `line-opacity`) of the parts of the line hidden behind 3D features nearer the camera: fill extrusions, 3D custom layers and the terrain. 0 hides them, 1 draws them as the rest of the line.",
+	"expression": {
+		"interpolated": true,
+		"parameters": ["zoom"]
+	},
+	"property-type": "data-constant"
+};
 layoutLine["line-rounded-corner-distance"] ||= {
 	"type": "number",
 	"default": 0,
@@ -9994,7 +9997,7 @@ if (!layoutLine["line-elevation-profile"]) {
 		"property-type": "data-constant"
 	};
 }
-if (!layoutSymbol["symbol-elevation-profile"]) layoutSymbol["symbol-elevation-profile"] = {
+layoutSymbol["symbol-elevation-profile"] ||= {
 	"type": "string",
 	"default": "",
 	"doc": "Heights along the feature, in the format of `line-elevation-profile`. Each symbol placed within reach of a run takes the run's height under its anchor, measured from sea level or, for a `~` run, from the terrain, in place of `symbol-height-offset` and `symbol-height-anchor`. A symbol off every run keeps those.",
@@ -12389,50 +12392,6 @@ var Actor = class {
 		this.subscription.unsubscribe();
 	}
 };
-// src/style/validate_style.ts
-const validateStyle = validateStyleMin;
-new Set(Object.keys(latest).filter((key) => key.startsWith("source_")).map((key) => key.slice(7).replaceAll("_", "-")));
-/**
-* Emits everything a validator found, and reports whether any of it was severe enough to abort.
-*
-* Warnings are logged rather than emitted as errors: the style still renders, just not necessarily
-* as its author intended (e.g. a filter mixing deprecated syntax into an expression tree). Treating
-* them as errors would abort the whole style load and leave a blank map.
-* See https://github.com/maplibre/maplibre-style-spec/issues/1751
-*
-* @param emitter - the object to fire {@link ErrorEvent}s on
-* @param errors - what validation turned up, if anything
-* @returns whether validation failed, i.e. whether the caller should give up on the value
-*/
-function emitValidationErrors(emitter, errors) {
-	let hasErrors = false;
-	for (const error of errors) {
-		if (error.severity === "warning") {
-			warnOnce(error.message);
-			continue;
-		}
-		emitter.fire(new ErrorEvent(new Error(error.message)));
-		hasErrors = true;
-	}
-	return hasErrors;
-}
-/**
-* Runs a validator over a value and emits whatever it finds.
-*
-* @param emitter - the object to fire {@link ErrorEvent}s on
-* @param validator - the validator to run, e.g. {@link validateFilter}
-* @param params - what to validate: the `value`, plus whatever context the validator needs, such as
-* the `key` locating it in the style, or the surrounding `style` that {@link validateStyle.layer} looks at
-* @param options - setter options; validation is skipped entirely when `validate` is `false`
-* @returns whether validation failed, i.e. whether the caller should give up on the value
-*/
-function validateAndEmit(emitter, validator, params, options) {
-	if (options?.validate === false) return false;
-	return emitValidationErrors(emitter, validator({
-		styleSpec: latest,
-		...params
-	}));
-}
 // src/style/zoom_history.ts
 var ZoomHistory = class {
 	constructor() {
@@ -13041,8 +13000,8 @@ var StyleLayer = class extends Evented {
 		if (properties.layout) this._unevaluatedLayout = new Layout(properties.layout, `layers[${this.id}].layout`, globalState);
 		if (properties.paint) {
 			this._transitionablePaint = new Transitionable(properties.paint, `layers[${this.id}].paint`, globalState);
-			for (const property in layer.paint) this.setPaintProperty(property, layer.paint[property], { validate: false });
-			for (const property in layer.layout) this.setLayoutProperty(property, layer.layout[property], { validate: false });
+			for (const property in layer.paint) this.setPaintProperty(property, layer.paint[property]);
+			for (const property in layer.layout) this.setLayoutProperty(property, layer.layout[property]);
 			this._transitioningPaint = this._transitionablePaint.untransitioned();
 			this.paint = new PossiblyEvaluated(properties.paint);
 		}
@@ -13102,7 +13061,7 @@ var StyleLayer = class extends Evented {
 	getVisibilityAffectingGlobalStateRefs() {
 		return this._visibilityExpression.getGlobalStateRefs();
 	}
-	setLayoutProperty(name, value, options = {}) {
+	setLayoutProperty(name, value) {
 		if (name === "visibility") {
 			this.visibility = value;
 			this._visibilityExpression.setValue(value);
@@ -13113,7 +13072,6 @@ var StyleLayer = class extends Evented {
 			this.fire(new ErrorEvent(/* @__PURE__ */ new Error(name + ERROR_PAINT_NOT_LAYOUT)));
 			return;
 		}
-		if (value !== null && value !== void 0 && this._validate(validateStyle.layoutProperty, `layers.${this.id}.layout.${name}`, name, value, options)) return;
 		this._unevaluatedLayout.setValue(name, value);
 	}
 	getPaintProperty(name) {
@@ -13126,12 +13084,11 @@ var StyleLayer = class extends Evented {
 			return this._transitionablePaint.getValue(name);
 		}
 	}
-	setPaintProperty(name, value, options = {}) {
+	setPaintProperty(name, value) {
 		if (name === "visibility" || this._unevaluatedLayout?.hasProperty(name)) {
 			this.fire(new ErrorEvent(/* @__PURE__ */ new Error(name + ERROR_LAYOUT_NOT_PAINT)));
 			return false;
 		}
-		if (value !== null && value !== void 0 && this._validate(validateStyle.paintProperty, `layers.${this.id}.paint.${name}`, name, value, options)) return false;
 		if (name.endsWith("-transition")) {
 			this._transitionablePaint.setTransition(name.slice(0, -11), value || void 0);
 			return false;
@@ -13143,11 +13100,21 @@ var StyleLayer = class extends Evented {
 			this._transitionablePaint.setValue(name, value);
 			this._handleSpecialPaintPropertyUpdate(name);
 			const newValue = this._transitionablePaint._values[name].value;
-			return newValue.isDataDriven() || wasDataDriven || isCrossFadedProperty || this._handleOverridablePaintPropertyUpdate(name, oldValue, newValue);
+			return newValue.isDataDriven() || wasDataDriven || isCrossFadedProperty || this._paintPropertyRequiresRelayout(name, oldValue, newValue);
 		}
 	}
 	_handleSpecialPaintPropertyUpdate(_) {}
-	_handleOverridablePaintPropertyUpdate(name, oldValue, newValue) {
+	/**
+	* @internal
+	* Whether changing a paint property means the layer's tiles have to be laid out again. `setPaintProperty`
+	* already rebuilds them for data-driven and cross-faded values; a layer overrides this for paint
+	* properties that shape its buckets in other ways. By default no other property does.
+	* @param name - The paint property being changed
+	* @param oldValue - Its value before the change
+	* @param newValue - Its value after the change
+	* @returns `true` to rebuild the layer's tiles
+	*/
+	_paintPropertyRequiresRelayout(name, oldValue, newValue) {
 		return false;
 	}
 	isHidden(zoom = this.minzoom, roundMinZoom = false) {
@@ -13193,14 +13160,6 @@ var StyleLayer = class extends Evented {
 		return filterObject(output, (value, key) => {
 			return value !== void 0 && !(key === "layout" && !Object.keys(value).length) && !(key === "paint" && !Object.keys(value).length);
 		});
-	}
-	_validate(validate, key, name, value, options = {}) {
-		return validateAndEmit(this, validate, {
-			key,
-			layerType: this.type,
-			objectKey: name,
-			value
-		}, options);
 	}
 	is3D() {
 		return false;
@@ -15655,15 +15614,26 @@ var CircleBucket = class {
 				patterns: {},
 				sortKey
 			};
+			if (!sortFeaturesByKey) {
+				this.addBucketFeature(bucketFeature, feature, options, canonical, granularity);
+				continue;
+			}
 			bucketFeatures.push(bucketFeature);
 		}
-		if (sortFeaturesByKey) bucketFeatures.sort((a, b) => a.sortKey - b.sortKey);
-		for (const bucketFeature of bucketFeatures) {
-			const { geometry, index, sourceLayerIndex } = bucketFeature;
-			const feature = features[index].feature;
-			this.addFeature(bucketFeature, geometry, index, canonical, granularity);
-			options.featureIndex.insert(feature, geometry, index, sourceLayerIndex, this.index);
-		}
+		if (!sortFeaturesByKey) return;
+		bucketFeatures.sort((a, b) => a.sortKey - b.sortKey);
+		for (const bucketFeature of bucketFeatures) this.addBucketFeature(bucketFeature, features[bucketFeature.index].feature, options, canonical, granularity);
+	}
+	/**
+	* Adds a feature to the bucket and to the feature index.
+	*
+	* Without a sort key, {@link populate} calls it as soon as a feature is read, so that its geometry can be
+	* garbage collected without waiting for the rest of the layer.
+	*/
+	addBucketFeature(bucketFeature, feature, options, canonical, granularity) {
+		const { geometry, index, sourceLayerIndex } = bucketFeature;
+		this.addFeature(bucketFeature, geometry, index, canonical, granularity);
+		options.featureIndex.insert(feature, geometry, index, sourceLayerIndex, this.index);
 	}
 	update(states, vtLayer, imagePositions) {
 		if (!this.stateDependentLayers.length) return;
@@ -17937,8 +17907,9 @@ function rayParameter(origin, direction, point) {
 /** @internal The {@link CameraMath} of the vertical perspective projection, which draws the planet as a sphere. */
 var VerticalPerspectiveCameraMath = class {
 	getProjectionData(projectedCamera, params) {
-		const { overscaledTileID, applyGlobeMatrix } = params;
+		const { overscaledTileID, applyGlobeMatrix, applyTerrainMatrix } = params;
 		const projectionData = getPlanetRelativeProjectionData(projectedCamera, overscaledTileID, applyGlobeMatrix);
+		if (overscaledTileID?.terrainRttPosMatrix32f && applyTerrainMatrix) projectionData.fallbackMatrix = overscaledTileID.terrainRttPosMatrix32f;
 		if (!(applyGlobeMatrix && overscaledTileID != null && projectedCamera.zoom >= MIN_TILE_RELATIVE_ZOOM)) return projectionData;
 		const tileRelative = getTileRelativeMatrix(projectedCamera, overscaledTileID.canonical);
 		projectionData.mainMatrix = tileRelative.matrix;
@@ -18427,8 +18398,8 @@ function projectQueryGeometry(queryGeometry, projectedCamera, unwrappedTileID, g
 // src/style/style_layer/circle_style_layer_properties.g.ts
 let layout$6;
 const getLayout$4 = () => layout$6 = layout$6 || new Properties({ "circle-sort-key": new DataDrivenProperty(latest["layout_circle"]["circle-sort-key"], "circle-sort-key") });
-let paint$9;
-const getPaint$9 = () => paint$9 = paint$9 || new Properties({
+let paint$5;
+const getPaint$5 = () => paint$5 = paint$5 || new Properties({
 	"circle-radius": new DataDrivenProperty(latest["paint_circle"]["circle-radius"], "circle-radius"),
 	"circle-color": new DataDrivenProperty(latest["paint_circle"]["circle-color"], "circle-color"),
 	"circle-blur": new DataDrivenProperty(latest["paint_circle"]["circle-blur"], "circle-blur"),
@@ -18443,7 +18414,7 @@ const getPaint$9 = () => paint$9 = paint$9 || new Properties({
 });
 var circle_style_layer_properties_g_default = {
 	get paint() {
-		return getPaint$9();
+		return getPaint$5();
 	},
 	get layout() {
 		return getLayout$4();
@@ -18486,657 +18457,6 @@ var CircleStyleLayer = class extends StyleLayer {
 			pitchAlignment,
 			pitchScale
 		}, geometry);
-	}
-};
-// src/data/bucket/heatmap_bucket.ts
-var HeatmapBucket = class extends CircleBucket {};
-register("HeatmapBucket", HeatmapBucket, { omit: ["layers"] });
-// src/style/style_layer/heatmap_style_layer_properties.g.ts
-let paint$8;
-const getPaint$8 = () => paint$8 = paint$8 || new Properties({
-	"heatmap-radius": new DataDrivenProperty(latest["paint_heatmap"]["heatmap-radius"], "heatmap-radius"),
-	"heatmap-weight": new DataDrivenProperty(latest["paint_heatmap"]["heatmap-weight"], "heatmap-weight"),
-	"heatmap-intensity": new DataConstantProperty(latest["paint_heatmap"]["heatmap-intensity"], "heatmap-intensity"),
-	"heatmap-color": new ColorRampProperty(latest["paint_heatmap"]["heatmap-color"], "heatmap-color"),
-	"heatmap-opacity": new DataConstantProperty(latest["paint_heatmap"]["heatmap-opacity"], "heatmap-opacity")
-});
-var heatmap_style_layer_properties_g_default = { get paint() {
-	return getPaint$8();
-} };
-// src/util/image.ts
-function createImage(image, { width, height }, channels, data) {
-	if (!data) data = new Uint8Array(width * height * channels);
-	else if (data instanceof Uint8ClampedArray) data = new Uint8Array(data.buffer);
-	else if (data.length !== width * height * channels) throw new RangeError(`mismatched image size. expected: ${data.length} but got: ${width * height * channels}`);
-	image.width = width;
-	image.height = height;
-	image.data = data;
-	return image;
-}
-function resizeImage(image, { width, height }, channels) {
-	if (width === image.width && height === image.height) return;
-	const newImage = createImage({}, {
-		width,
-		height
-	}, channels);
-	copyImage(image, newImage, {
-		x: 0,
-		y: 0
-	}, {
-		x: 0,
-		y: 0
-	}, {
-		width: Math.min(image.width, width),
-		height: Math.min(image.height, height)
-	}, channels);
-	image.width = width;
-	image.height = height;
-	image.data = newImage.data;
-}
-function copyImage(srcImg, dstImg, srcPt, dstPt, size, channels) {
-	if (size.width === 0 || size.height === 0) return dstImg;
-	if (size.width > srcImg.width || size.height > srcImg.height || srcPt.x > srcImg.width - size.width || srcPt.y > srcImg.height - size.height) throw new RangeError("out of range source coordinates for image copy");
-	if (size.width > dstImg.width || size.height > dstImg.height || dstPt.x > dstImg.width - size.width || dstPt.y > dstImg.height - size.height) throw new RangeError("out of range destination coordinates for image copy");
-	const srcData = srcImg.data;
-	const dstData = dstImg.data;
-	if (srcData === dstData) throw new Error("srcData equals dstData, so image is already copied");
-	for (let y = 0; y < size.height; y++) {
-		const srcOffset = ((srcPt.y + y) * srcImg.width + srcPt.x) * channels;
-		const dstOffset = ((dstPt.y + y) * dstImg.width + dstPt.x) * channels;
-		for (let i = 0; i < size.width * channels; i++) dstData[dstOffset + i] = srcData[srcOffset + i];
-	}
-	return dstImg;
-}
-/**
-* An image with alpha color value
-*/
-var AlphaImage = class AlphaImage {
-	constructor(size, data) {
-		createImage(this, size, 1, data);
-	}
-	resize(size) {
-		resizeImage(this, size, 1);
-	}
-	clone() {
-		return new AlphaImage({
-			width: this.width,
-			height: this.height
-		}, new Uint8Array(this.data));
-	}
-	static copy(srcImg, dstImg, srcPt, dstPt, size) {
-		copyImage(srcImg, dstImg, srcPt, dstPt, size, 1);
-	}
-};
-/**
-* An object to store image data not premultiplied, because ImageData is not premultiplied.
-* Premultiplication is applied in JS before uploading to a texture.
-*/
-var RGBAImage = class RGBAImage {
-	constructor(size, data) {
-		createImage(this, size, 4, data);
-	}
-	resize(size) {
-		resizeImage(this, size, 4);
-	}
-	replace(data, copy) {
-		if (copy) this.data.set(data);
-		else if (data instanceof Uint8ClampedArray) this.data = new Uint8Array(data.buffer);
-		else this.data = data;
-	}
-	clone() {
-		return new RGBAImage({
-			width: this.width,
-			height: this.height
-		}, new Uint8Array(this.data));
-	}
-	static copy(srcImg, dstImg, srcPt, dstPt, size) {
-		copyImage(srcImg, dstImg, srcPt, dstPt, size, 4);
-	}
-	setPixel(row, col, value) {
-		const rLocation = (row * this.width + col) * 4;
-		this.data[rLocation + 0] = Math.round(value.r * 255 / value.a);
-		this.data[rLocation + 1] = Math.round(value.g * 255 / value.a);
-		this.data[rLocation + 2] = Math.round(value.b * 255 / value.a);
-		this.data[rLocation + 3] = Math.round(value.a * 255);
-	}
-};
-/** Returns a copy of RGBA data with premultiplied alpha. */
-function premultiplyAlpha(data) {
-	const out = new Uint8Array(data.length);
-	for (let i = 0; i < data.length; i += 4) {
-		const a = data[i + 3];
-		out[i + 0] = Math.round(data[i + 0] * a / 255);
-		out[i + 1] = Math.round(data[i + 1] * a / 255);
-		out[i + 2] = Math.round(data[i + 2] * a / 255);
-		out[i + 3] = a;
-	}
-	return out;
-}
-register("AlphaImage", AlphaImage);
-register("RGBAImage", RGBAImage);
-// src/util/color_ramp.ts
-/**
-* Given an expression that should evaluate to a color ramp,
-* return a RGBA image representing that ramp expression.
-*/
-function renderColorRamp(params) {
-	const evaluationGlobals = {};
-	const width = params.resolution || 256;
-	const height = params.clips ? params.clips.length : 1;
-	const image = params.image || new RGBAImage({
-		width,
-		height
-	});
-	if (!isPowerOfTwo(width)) throw new Error(`width is not a power of 2 - ${width}`);
-	const renderPixel = (stride, index, progress) => {
-		evaluationGlobals[params.evaluationKey] = progress;
-		const pxColor = params.expression.evaluate(evaluationGlobals);
-		image.setPixel(stride / 4 / width, index / 4, pxColor);
-	};
-	if (!params.clips) for (let i = 0, j = 0; i < width; i++, j += 4) {
-		const progress = i / (width - 1);
-		renderPixel(0, j, progress);
-	}
-	else for (let clip = 0, stride = 0; clip < height; ++clip, stride += width * 4) for (let i = 0, j = 0; i < width; i++, j += 4) {
-		const progress = i / (width - 1);
-		const { start, end } = params.clips[clip];
-		const evaluationProgress = start * (1 - progress) + end * progress;
-		renderPixel(stride, j, evaluationProgress);
-	}
-	return image;
-}
-// src/style/style_layer/heatmap_style_layer.ts
-const HEATMAP_FULL_RENDER_FBO_KEY = "big-fb";
-/**
-* A style layer that defines a heatmap
-*/
-var HeatmapStyleLayer = class extends StyleLayer {
-	createBucket(options) {
-		return new HeatmapBucket(options);
-	}
-	constructor(layer, globalState) {
-		super(layer, heatmap_style_layer_properties_g_default, globalState);
-		this.heatmapFbos = /* @__PURE__ */ new Map();
-		this._updateColorRamp();
-	}
-	_handleSpecialPaintPropertyUpdate(name) {
-		if (name === "heatmap-color") this._updateColorRamp();
-	}
-	_updateColorRamp() {
-		const expression = this._transitionablePaint._values["heatmap-color"].value.expression;
-		this.colorRamp = renderColorRamp({
-			expression,
-			evaluationKey: "heatmapDensity",
-			image: this.colorRamp
-		});
-		this.colorRampTexture = null;
-	}
-	resize() {
-		if (this.heatmapFbos.has("big-fb")) this.heatmapFbos.delete(HEATMAP_FULL_RENDER_FBO_KEY);
-	}
-	queryRadius(bucket) {
-		return getMaximumPaintValue("heatmap-radius", this, bucket);
-	}
-	queryIntersectsFeature({ queryGeometry, feature, featureState, geometry, projectedCamera, pixelsToTileUnits, unwrappedTileID, getElevation }) {
-		return circleIntersection({
-			queryGeometry,
-			size: this.paint.get("heatmap-radius").evaluate(feature, featureState) * pixelsToTileUnits,
-			projectedCamera,
-			unwrappedTileID,
-			getElevation
-		}, geometry);
-	}
-	hasOffscreenPass() {
-		return this.paint.get("heatmap-opacity") !== 0 && !this.isHidden();
-	}
-};
-// src/style/style_layer/hillshade_style_layer_properties.g.ts
-let paint$7;
-const getPaint$7 = () => paint$7 = paint$7 || new Properties({
-	"hillshade-illumination-direction": new DataConstantProperty(latest["paint_hillshade"]["hillshade-illumination-direction"], "hillshade-illumination-direction"),
-	"hillshade-illumination-altitude": new DataConstantProperty(latest["paint_hillshade"]["hillshade-illumination-altitude"], "hillshade-illumination-altitude"),
-	"hillshade-illumination-anchor": new DataConstantProperty(latest["paint_hillshade"]["hillshade-illumination-anchor"], "hillshade-illumination-anchor"),
-	"hillshade-exaggeration": new DataConstantProperty(latest["paint_hillshade"]["hillshade-exaggeration"], "hillshade-exaggeration"),
-	"hillshade-shadow-color": new DataConstantProperty(latest["paint_hillshade"]["hillshade-shadow-color"], "hillshade-shadow-color"),
-	"hillshade-highlight-color": new DataConstantProperty(latest["paint_hillshade"]["hillshade-highlight-color"], "hillshade-highlight-color"),
-	"hillshade-accent-color": new DataConstantProperty(latest["paint_hillshade"]["hillshade-accent-color"], "hillshade-accent-color"),
-	"hillshade-method": new DataConstantProperty(latest["paint_hillshade"]["hillshade-method"], "hillshade-method"),
-	"resampling": new DataConstantProperty(latest["paint_hillshade"]["resampling"], "resampling")
-});
-var hillshade_style_layer_properties_g_default = { get paint() {
-	return getPaint$7();
-} };
-var HillshadeStyleLayer = class extends StyleLayer {
-	constructor(layer, globalState) {
-		super(layer, hillshade_style_layer_properties_g_default, globalState);
-		this.recalculate({
-			zoom: 0,
-			zoomHistory: {}
-		}, void 0);
-	}
-	getIlluminationProperties() {
-		let direction = this.paint.get("hillshade-illumination-direction").values;
-		let altitude = this.paint.get("hillshade-illumination-altitude").values;
-		let highlightColor = this.paint.get("hillshade-highlight-color").values;
-		let shadowColor = this.paint.get("hillshade-shadow-color").values;
-		const numIlluminationSources = Math.max(direction.length, altitude.length, highlightColor.length, shadowColor.length);
-		direction = direction.concat(Array(numIlluminationSources - direction.length).fill(direction.at(-1)));
-		altitude = altitude.concat(Array(numIlluminationSources - altitude.length).fill(altitude.at(-1)));
-		highlightColor = highlightColor.concat(Array(numIlluminationSources - highlightColor.length).fill(highlightColor.at(-1)));
-		shadowColor = shadowColor.concat(Array(numIlluminationSources - shadowColor.length).fill(shadowColor.at(-1)));
-		const altitudeRadians = altitude.map(degreesToRadians);
-		return {
-			directionRadians: direction.map(degreesToRadians),
-			altitudeRadians,
-			shadowColor,
-			highlightColor
-		};
-	}
-	hasOffscreenPass() {
-		return this.paint.get("hillshade-exaggeration") !== 0 && !this.isHidden();
-	}
-};
-// src/style/style_layer/color_relief_style_layer_properties.g.ts
-let paint$6;
-const getPaint$6 = () => paint$6 = paint$6 || new Properties({
-	"color-relief-opacity": new DataConstantProperty(latest["paint_color-relief"]["color-relief-opacity"], "color-relief-opacity"),
-	"color-relief-color": new ColorRampProperty(latest["paint_color-relief"]["color-relief-color"], "color-relief-color"),
-	"resampling": new DataConstantProperty(latest["paint_color-relief"]["resampling"], "resampling")
-});
-var color_relief_style_layer_properties_g_default = { get paint() {
-	return getPaint$6();
-} };
-// src/webgl/texture.ts
-function hasDataProperty(image) {
-	return "data" in image;
-}
-/**
-* @internal
-* A `Texture` GL related object
-*/
-var Texture = class {
-	constructor(context, image, format, options) {
-		this.context = context;
-		this.format = format;
-		this.texture = context.gl.createTexture();
-		this._ownedHandle = this.texture;
-		this.update(image, options);
-	}
-	update(image, options, position) {
-		const { width, height } = image;
-		const resize = (this.size?.[0] !== width || this.size[1] !== height) && !position;
-		const { context } = this;
-		const { gl } = context;
-		this.useMipmap = Boolean(options?.useMipmap);
-		if (resize && this.size && this.format === gl.RGBA) {
-			gl.deleteTexture(this.texture);
-			this.texture = gl.createTexture();
-			this._ownedHandle = this.texture;
-			this.magFilter = void 0;
-			this.minFilter = void 0;
-			this.wrap = void 0;
-		}
-		gl.bindTexture(gl.TEXTURE_2D, this.texture);
-		context.pixelStoreUnpackFlipY.set(false);
-		context.pixelStoreUnpack.set(1);
-		const wantPremultiply = this.format === gl.RGBA && options?.premultiply !== false;
-		if (resize) {
-			this.size = [width, height];
-			if (this.format === gl.RGBA && width > 0 && height > 0) {
-				const mipLevels = this.useMipmap ? Math.floor(Math.log2(Math.max(width, height))) + 1 : 1;
-				gl.texStorage2D(gl.TEXTURE_2D, mipLevels, gl.RGBA8, width, height);
-				if (hasDataProperty(image)) {
-					context.pixelStoreUnpackPremultiplyAlpha.set(false);
-					let { data } = image;
-					if (wantPremultiply && data) data = premultiplyAlpha(data);
-					if (data) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, data);
-				} else {
-					context.pixelStoreUnpackPremultiplyAlpha.set(wantPremultiply);
-					gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, image);
-				}
-			} else if (hasDataProperty(image)) {
-				context.pixelStoreUnpackPremultiplyAlpha.set(false);
-				this._uploadRawData(image, wantPremultiply, width, height, gl);
-			} else {
-				context.pixelStoreUnpackPremultiplyAlpha.set(wantPremultiply);
-				this._uploadDomImage(image, gl);
-			}
-		} else {
-			const { x, y } = position || {
-				x: 0,
-				y: 0
-			};
-			if (hasDataProperty(image)) {
-				context.pixelStoreUnpackPremultiplyAlpha.set(false);
-				this._updateRawData(image, wantPremultiply, x, y, width, height, gl);
-			} else {
-				context.pixelStoreUnpackPremultiplyAlpha.set(wantPremultiply);
-				this._updateDomImage(image, x, y, gl);
-			}
-		}
-		if (this.useMipmap && !(hasDataProperty(image) && image.data === null)) gl.generateMipmap(gl.TEXTURE_2D);
-		context.pixelStoreUnpackFlipY.setDefault();
-		context.pixelStoreUnpack.setDefault();
-		context.pixelStoreUnpackPremultiplyAlpha.setDefault();
-	}
-	_uploadDomImage(image, gl) {
-		gl.texImage2D(gl.TEXTURE_2D, 0, this.format, this.format, gl.UNSIGNED_BYTE, image);
-	}
-	_uploadRawData(image, wantPremultiply, width, height, gl) {
-		let { data } = image;
-		if (wantPremultiply && data) data = premultiplyAlpha(data);
-		gl.texImage2D(gl.TEXTURE_2D, 0, this.format, width, height, 0, this.format, gl.UNSIGNED_BYTE, data);
-	}
-	_updateDomImage(image, x, y, gl) {
-		gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, gl.RGBA, gl.UNSIGNED_BYTE, image);
-	}
-	_updateRawData(image, wantPremultiply, x, y, width, height, gl) {
-		let { data } = image;
-		if (wantPremultiply && data) data = premultiplyAlpha(data);
-		gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, width, height, gl.RGBA, gl.UNSIGNED_BYTE, data);
-	}
-	bind(magFilter, wrap, minFilter) {
-		const { context } = this;
-		const { gl } = context;
-		if (this.texture !== this._ownedHandle) this.texture = this._ownedHandle;
-		gl.bindTexture(gl.TEXTURE_2D, this.texture);
-		if ((minFilter === gl.LINEAR_MIPMAP_NEAREST || minFilter === gl.LINEAR_MIPMAP_LINEAR) && !this.useMipmap) minFilter = gl.LINEAR;
-		const effectiveMinFilter = minFilter || magFilter;
-		if (magFilter !== this.magFilter) {
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, magFilter);
-			this.magFilter = magFilter;
-		}
-		if (effectiveMinFilter !== this.minFilter) {
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, effectiveMinFilter);
-			this.minFilter = effectiveMinFilter;
-		}
-		if (wrap !== this.wrap) {
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap);
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
-			this.wrap = wrap;
-		}
-	}
-	/**
-	* Builds the mip chain after the texture was drawn into as a framebuffer attachment.
-	* An allocation without pixels (`data: null`) gets no chain from `update`, so a render target is built once, here, after the draw.
-	*/
-	generateMipmap() {
-		if (!this.useMipmap) return;
-		const { gl } = this.context;
-		gl.bindTexture(gl.TEXTURE_2D, this.texture);
-		gl.generateMipmap(gl.TEXTURE_2D);
-	}
-	destroy() {
-		const { gl } = this.context;
-		gl.deleteTexture(this.texture);
-		this.texture = null;
-		this._ownedHandle = null;
-	}
-};
-// src/data/dem_data.ts
-/**
-* DEMData is a data structure for decoding, backfilling, and storing elevation data for processing in the hillshade shaders
-* data can be populated either from a png raw image tile or from serialized data sent back from a worker. When data is initially
-* loaded from a image tile, we decode the pixel values using the appropriate decoding formula, but we store the
-* elevation data as an Int32 value. we add 65536 (2^16) to eliminate negative values and enable the use of
-* integer overflow when creating the texture used in the hillshadePrepare step.
-*
-* DEMData also handles the backfilling of data from a tile's neighboring tiles. This is necessary because we use a pixel's 8
-* surrounding pixel values to compute the slope at that pixel, and we cannot accurately calculate the slope at pixels on a
-* tile's edge without backfilling from neighboring tiles.
-*/
-var DEMData = class DEMData {
-	static {
-		this.byteViewCache = /* @__PURE__ */ new WeakMap();
-	}
-	/**
-	* Constructs a `DEMData` object
-	* @param uid - the tile's unique id
-	* @param data - RGBAImage data has uniform 2px padding on all sides: square tile edge size defines stride
-	// and dim is calculated as stride - 4.
-	* @param encoding - the encoding type of the data
-	* @param redFactor - the red channel factor used to unpack the data, used for `custom` encoding only
-	* @param greenFactor - the green channel factor used to unpack the data, used for `custom` encoding only
-	* @param blueFactor - the blue channel factor used to unpack the data, used for `custom` encoding only
-	* @param baseShift - the base shift used to unpack the data, used for `custom` encoding only
-	*/
-	constructor(uid, data, encoding, redFactor = 1, greenFactor = 1, blueFactor = 1, baseShift = 0) {
-		this.uid = uid;
-		if (data.height !== data.width) throw new RangeError("DEM tiles must be square");
-		if (encoding && ![
-			"mapbox",
-			"terrarium",
-			"custom"
-		].includes(encoding)) {
-			warnOnce(`"${encoding}" is not a valid encoding type. Valid types include "mapbox", "terrarium" and "custom".`);
-			return;
-		}
-		this.stride = data.height;
-		const dim = this.dim = data.height - 4;
-		this.data = new Uint32Array(data.data.buffer);
-		DEMData.byteViewCache.set(this, new Uint8Array(this.data.buffer));
-		switch (encoding) {
-			case "terrarium":
-				this.redFactor = 256;
-				this.greenFactor = 1;
-				this.blueFactor = 1 / 256;
-				this.baseShift = 32768;
-				break;
-			case "custom":
-				this.redFactor = redFactor;
-				this.greenFactor = greenFactor;
-				this.blueFactor = blueFactor;
-				this.baseShift = baseShift;
-				break;
-			default:
-				this.redFactor = 6553.6;
-				this.greenFactor = 25.6;
-				this.blueFactor = .1;
-				this.baseShift = 1e4;
-		}
-		for (let y = -2; y < dim + 2; y++) {
-			const offset = this._idx(0, Math.max(0, Math.min(dim - 1, y)));
-			if (y < 0 || y >= dim) this.data.copyWithin(this._idx(0, y), offset, offset + dim);
-			this.data.fill(this.data[offset], this._idx(-2, y), this._idx(0, y));
-			this.data.fill(this.data[offset + dim - 1], this._idx(dim, y), this._idx(dim + 1, y) + 1);
-		}
-		const pixels = this._getByteView();
-		this.min = Number.MAX_SAFE_INTEGER;
-		this.max = Number.MIN_SAFE_INTEGER;
-		for (let x = 0; x < dim; x++) for (let y = 0; y < dim; y++) {
-			const index = this._idx(x, y) * 4;
-			const ele = this._unpackAtIndex(pixels, index);
-			if (ele > this.max) this.max = ele;
-			if (ele < this.min) this.min = ele;
-		}
-	}
-	get(x, y) {
-		const pixels = this._getByteView();
-		const index = this._idx(x, y) * 4;
-		return this._unpackAtIndex(pixels, index);
-	}
-	/** `sampleBilinear`, with a point past the border read at the border, as the DEM texture clamps one. */
-	sampleBilinearClamped(x, y) {
-		const last = this.dim - .001;
-		return this.sampleBilinear(Math.max(-1, Math.min(last, x)), Math.max(-1, Math.min(last, y)));
-	}
-	sampleBilinear(x, y) {
-		const cx = Math.floor(x);
-		const cy = Math.floor(y);
-		if (cx < -1 || cx >= this.dim || cy < -1 || cy >= this.dim) throw new RangeError(`Out of range source coordinates for DEM data. x: ${x}, y: ${y}, dim: ${this.dim}`);
-		const pixels = this._getByteView();
-		const index = ((cy + 2) * this.stride + cx + 2) * 4;
-		const strideByteWidth = this.stride * 4;
-		const tx = x - cx;
-		const ty = y - cy;
-		const z00 = this._unpackAtIndex(pixels, index);
-		const z10 = this._unpackAtIndex(pixels, index + 4);
-		const z01 = this._unpackAtIndex(pixels, index + strideByteWidth);
-		const z11 = this._unpackAtIndex(pixels, index + strideByteWidth + 4);
-		return z00 * (1 - tx) * (1 - ty) + z10 * tx * (1 - ty) + z01 * (1 - tx) * ty + z11 * tx * ty;
-	}
-	getUnpackVector() {
-		return [
-			this.redFactor,
-			this.greenFactor,
-			this.blueFactor,
-			this.baseShift
-		];
-	}
-	_idx(x, y) {
-		if (x < -2 || x >= this.dim + 2 || y < -2 || y >= this.dim + 2) throw new RangeError(`Out of range source coordinates for DEM data. x: ${x}, y: ${y}, dim: ${this.dim}`);
-		return (y + 2) * this.stride + (x + 2);
-	}
-	unpack(r, g, b) {
-		return r * this.redFactor + g * this.greenFactor + b * this.blueFactor - this.baseShift;
-	}
-	pack(v) {
-		return packDEMData(v, this.getUnpackVector());
-	}
-	getPixels() {
-		return new RGBAImage({
-			width: this.stride,
-			height: this.stride
-		}, this._getByteView());
-	}
-	backfillBorder(borderTile, dx, dy) {
-		if (this.dim !== borderTile.dim) throw new Error("dem dimension mismatch");
-		let xMin = dx * this.dim, xMax = dx * this.dim + this.dim, yMin = dy * this.dim, yMax = dy * this.dim + this.dim;
-		switch (dx) {
-			case -1:
-				xMin = xMax - 2;
-				break;
-			case 1: xMax = xMin + 2;
-		}
-		switch (dy) {
-			case -1:
-				yMin = yMax - 2;
-				break;
-			case 1: yMax = yMin + 2;
-		}
-		const ox = -dx * this.dim;
-		const oy = -dy * this.dim;
-		for (let y = yMin; y < yMax; y++) for (let x = xMin; x < xMax; x++) this.data[this._idx(x, y)] = borderTile.data[this._idx(x + ox, y + oy)];
-	}
-	_getByteView() {
-		let byteView = DEMData.byteViewCache.get(this);
-		if (byteView?.buffer !== this.data.buffer) {
-			byteView = new Uint8Array(this.data.buffer);
-			DEMData.byteViewCache.set(this, byteView);
-		}
-		return byteView;
-	}
-	_unpackAtIndex(pixels, index) {
-		return this.unpack(pixels[index], pixels[index + 1], pixels[index + 2]);
-	}
-};
-/**
-* Packs an elevation into the RGB channels that {@link DEMData.unpack} decodes with the given
-* unpack vector `[redFactor, greenFactor, blueFactor, baseShift]`.
-*
-* A channel whose factor is 0 contributes nothing to the decoded elevation, so it packs to 0 and
-* takes no part in the scale the other channels are quantized by. When all three factors are 0
-* every color decodes to `-baseShift`, and the packed color is black.
-*/
-function packDEMData(v, unpackVector) {
-	const redFactor = unpackVector[0];
-	const greenFactor = unpackVector[1];
-	const blueFactor = unpackVector[2];
-	const baseShift = unpackVector[3];
-	const factors = [
-		redFactor,
-		greenFactor,
-		blueFactor
-	].filter((factor) => factor !== 0);
-	if (factors.length === 0) return {
-		r: 0,
-		g: 0,
-		b: 0
-	};
-	const minScale = Math.min(...factors);
-	const vScaled = Math.round((v + baseShift) / minScale);
-	const packChannel = (factor) => factor === 0 ? 0 : Math.floor(vScaled * minScale / factor) % 256;
-	return {
-		r: packChannel(redFactor),
-		g: packChannel(greenFactor),
-		b: packChannel(blueFactor)
-	};
-}
-register("DEMData", DEMData);
-var ColorReliefStyleLayer = class extends StyleLayer {
-	constructor(layer, globalState) {
-		super(layer, color_relief_style_layer_properties_g_default, globalState);
-	}
-	/**
-	* Create the color ramp, enforcing a maximum length for the vectors. This modifies the internal color ramp,
-	* so that the remapping is only performed once.
-	*
-	* @param maxLength - the maximum number of stops in the color ramp
-	*
-	* @return a `ColorRamp` object with no more than `maxLength` stops.
-	*
-	*/
-	_createColorRamp(maxLength) {
-		const colorRamp = {
-			elevationStops: [],
-			colorStops: []
-		};
-		const expression = this._transitionablePaint._values["color-relief-color"].value.expression;
-		if (expression instanceof ZoomConstantExpression && expression._styleExpression.expression instanceof Interpolate) {
-			this.colorRampExpression = expression;
-			const interpolater = expression._styleExpression.expression;
-			colorRamp.elevationStops = interpolater.labels;
-			colorRamp.colorStops = [];
-			for (const label of colorRamp.elevationStops) colorRamp.colorStops.push(interpolater.evaluate({ globals: { elevation: label } }));
-		}
-		if (colorRamp.elevationStops.length < 1) {
-			colorRamp.elevationStops = [0];
-			colorRamp.colorStops = [Color.transparent];
-		}
-		if (colorRamp.elevationStops.length < 2) {
-			colorRamp.elevationStops.push(colorRamp.elevationStops[0] + 1);
-			colorRamp.colorStops.push(colorRamp.colorStops[0]);
-		}
-		if (colorRamp.elevationStops.length <= maxLength) return colorRamp;
-		const remappedColorRamp = {
-			elevationStops: [],
-			colorStops: []
-		};
-		const remapStepSize = (colorRamp.elevationStops.length - 1) / (maxLength - 1);
-		for (let i = 0; i < colorRamp.elevationStops.length - .5; i += remapStepSize) {
-			remappedColorRamp.elevationStops.push(colorRamp.elevationStops[Math.round(i)]);
-			remappedColorRamp.colorStops.push(colorRamp.colorStops[Math.round(i)]);
-		}
-		warnOnce(`Too many colors in specification of ${this.id} color-relief layer, may not render properly. Max possible colors: ${maxLength}, provided: ${colorRamp.elevationStops.length}`);
-		return remappedColorRamp;
-	}
-	_colorRampChanged() {
-		return this.colorRampExpression != this._transitionablePaint._values["color-relief-color"].value.expression;
-	}
-	getColorRampTextures(context, maxLength, unpackVector) {
-		if (this.colorRampTextures && !this._colorRampChanged()) return this.colorRampTextures;
-		const colorRamp = this._createColorRamp(maxLength);
-		const colorImage = new RGBAImage({
-			width: colorRamp.colorStops.length,
-			height: 1
-		});
-		const elevationImage = new RGBAImage({
-			width: colorRamp.colorStops.length,
-			height: 1
-		});
-		for (let i = 0; i < colorRamp.elevationStops.length; i++) {
-			const elevationPacked = packDEMData(colorRamp.elevationStops[i], unpackVector);
-			elevationImage.setPixel(0, i, new Color(elevationPacked.r / 255, elevationPacked.g / 255, elevationPacked.b / 255, 1));
-			colorImage.setPixel(0, i, colorRamp.colorStops[i]);
-		}
-		this.colorRampTextures = {
-			elevationTexture: new Texture(context, elevationImage, context.gl.RGBA),
-			colorTexture: new Texture(context, colorImage, context.gl.RGBA)
-		};
-		return this.colorRampTextures;
-	}
-	hasOffscreenPass() {
-		return !this.isHidden() && !!this.colorRampTextures;
 	}
 };
 // src/data/bucket/fill_attributes.ts
@@ -20546,6 +19866,168 @@ function fillSegmentsLines(segmentsLines, vertexArray, lineIndexArray, flattened
 		segment.primitiveLength++;
 	}
 }
+// src/data/bucket/round_polygon_corners.ts
+/**
+* Rounds polygon corners by calculating arc points at each corner vertex.
+* A distance of zero or less disables rounding.
+* @param polygon - Collection of polygon rings (outer ring and hole rings)
+* @param distanceInTileUnits - Corner rounding distance in tile units, as returned by {@link getTileUnitsForMeters}
+*/
+function roundPolygonCornersIfNeeded(polygon, distanceInTileUnits) {
+	if (distanceInTileUnits <= 0 || !polygon || polygon.length === 0) return polygon;
+	return polygon.map((ring) => roundRing(ring, distanceInTileUnits));
+}
+/**
+* Converts a distance in meters to tile units at the center of the given tile. The result only
+* depends on the tile, so it is computed once per tile rather than once per feature.
+* @param distanceInMeters - Distance in meters
+* @param canonical - Canonical tile ID used for meter to tile unit conversion
+*/
+function getTileUnitsForMeters(distanceInMeters, canonical) {
+	const centerLocation = tileCoordinatesToLocation(EXTENT / 2, EXTENT / 2, canonical);
+	const meterInMercator = MercatorCoordinate.fromLngLat(centerLocation).meterInMercatorCoordinateUnits();
+	const tileUnitsPerMercator = (1 << canonical.z) * EXTENT;
+	return distanceInMeters * meterInMercator * tileUnitsPerMercator;
+}
+/**
+* Cosine of the sharpest turn between two walls that is still shaded as one curved surface, 35 degrees.
+* Rounded corners split their arc into steps of 30 degrees or less.
+*/
+const SMOOTH_WALL_MIN_DOT = Math.cos(35 * Math.PI / 180);
+/**
+* How many times longer than its neighbour a wall has to be to keep its own normal where they meet.
+*/
+const LONG_WALL_RATIO = 2;
+/**
+* Returns the normals of each wall of a rounded ring, indexed by the wall's end vertex, so that the
+* lighting blends across a rounded corner. Boundary and zero-length walls get `null`.
+* @param ring - Ring as passed to the bucket, closed or open
+*/
+function roundedWallNormals(ring) {
+	const perps = [null];
+	for (let p = 1; p < ring.length; p++) {
+		const edge = ring[p].sub(ring[p - 1]);
+		const isWall = !isBoundaryEdge(ring[p], ring[p - 1]) && edge.mag() > 0;
+		perps.push(isWall ? edge._perp() : null);
+	}
+	const last = ring.length - 1;
+	const isClosed = last > 1 && ring[0].equals(ring[last]);
+	const normals = [null];
+	for (let p = 1; p <= last; p++) {
+		const perp = perps[p];
+		if (!perp) {
+			normals.push(null);
+			continue;
+		}
+		const previous = isClosed && p === 1 ? perps[last] : perps[p - 1];
+		const next = isClosed && p === last ? perps[1] : perps[p + 1];
+		normals.push({
+			start: smoothNormal(perp, previous),
+			end: smoothNormal(perp, next)
+		});
+	}
+	return normals;
+}
+/**
+* Returns the normal of a wall at the vertex it shares with a neighbouring wall. At a shallow turn both
+* walls share one normal: the much longer wall's own, which keeps a straight wall evenly lit up to the
+* arc, or else their average weighted by length. At a sharp turn the wall keeps its own.
+* @param perp - Perpendicular of the wall, as long as the wall
+* @param neighbour - Perpendicular of the neighbouring wall, if there is one
+*/
+function smoothNormal(perp, neighbour) {
+	if (!neighbour) return perp.unit();
+	const length = perp.mag();
+	const neighbourLength = neighbour.mag();
+	if (perp.x * neighbour.x + perp.y * neighbour.y < SMOOTH_WALL_MIN_DOT * length * neighbourLength || length >= LONG_WALL_RATIO * neighbourLength) return perp.unit();
+	if (neighbourLength >= LONG_WALL_RATIO * length) return neighbour.unit();
+	return perp.add(neighbour)._unit();
+}
+/**
+* Rounds the corners of a single ring.
+*
+* Corners that tile clipping created are left sharp: they belong to the cut rather than to the
+* feature, and the neighbouring tile cuts the same feature elsewhere, so rounding them would leave
+* the two halves out of step. Every vertex ends up on the integer tile grid, because triangulation,
+* subdivision and the vertex buffers snap and deduplicate vertices there - arcs finer than a tile
+* unit would otherwise be merged only after they were triangulated, turning the mesh into spikes.
+*
+* A ring that collapses into fewer than three distinct vertices is returned unchanged.
+* @param ring - Ring to round, closed or open
+* @param distanceInTileUnits - Corner rounding distance, already converted to tile units
+*/
+function roundRing(ring, distanceInTileUnits) {
+	if (!ring || ring.length < 3) return ring;
+	const isClosed = ring[0].x === ring[ring.length - 1].x && ring[0].y === ring[ring.length - 1].y;
+	const vertexCount = isClosed ? ring.length - 1 : ring.length;
+	if (vertexCount < 3) return ring;
+	const newRing = [];
+	let previousIsBoundary = isBoundaryEdge(ring[vertexCount - 1], ring[0]);
+	for (let i = 0; i < vertexCount; i++) {
+		const previous = ring[(i - 1 + vertexCount) % vertexCount];
+		const current = ring[i];
+		const next = ring[(i + 1) % vertexCount];
+		const nextIsBoundary = isBoundaryEdge(current, next);
+		if (previousIsBoundary || nextIsBoundary) newRing.push(current.clone());
+		else appendRoundCorner(newRing, previous, current, next, distanceInTileUnits);
+		previousIsBoundary = nextIsBoundary;
+	}
+	const snapped = snapToIntegerGrid(newRing);
+	if (snapped.length < 3) return ring;
+	if (isClosed) snapped.push(snapped[0].clone());
+	return snapped;
+}
+/**
+* Rounds every vertex to the integer tile grid, dropping vertices that collapse onto their neighbour.
+* The ring is treated as closed, so the wrap-around duplicate is dropped as well.
+* @param ring - Ring to snap
+*/
+function snapToIntegerGrid(ring) {
+	const snapped = [];
+	for (const p of ring) {
+		const point = p.round();
+		const previous = snapped[snapped.length - 1];
+		if (previous?.x === point.x && previous?.y === point.y) continue;
+		snapped.push(point);
+	}
+	while (snapped.length > 1 && snapped[0].x === snapped[snapped.length - 1].x && snapped[0].y === snapped[snapped.length - 1].y) snapped.pop();
+	return snapped;
+}
+/**
+* Appends the arc that replaces one corner, or the corner itself when it is too shallow or too sharp
+* to round.
+* @param newRing - Ring being built, the arc points are appended to it
+* @param prev - Vertex before the corner
+* @param current - The corner
+* @param next - Vertex after the corner
+* @param distanceInTileUnits - Corner rounding distance, already converted to tile units
+*/
+function appendRoundCorner(newRing, prev, current, next, distanceInTileUnits) {
+	const ua = prev.sub(current);
+	const ub = next.sub(current);
+	const lenA = ua.mag();
+	const lenB = ub.mag();
+	if (lenA < 1e-6 || lenB < 1e-6) {
+		newRing.push(current.clone());
+		return;
+	}
+	ua._div(lenA);
+	ub._div(lenB);
+	const dot = ua.x * ub.x + ua.y * ub.y;
+	if (Math.abs(dot) > Math.cos(5 * Math.PI / 180)) {
+		newRing.push(current.clone());
+		return;
+	}
+	const maxEdgeLenPercent = .2;
+	const r = Math.min(distanceInTileUnits, lenA * maxEdgeLenPercent, lenB * maxEdgeLenPercent);
+	const tangentA = current.add(ua.mult(r));
+	const tangentB = current.add(ub.mult(r));
+	const cosHalfTheta = Math.sqrt((1 + dot) / 2);
+	const center = current.add(ua.add(ub)._unit()._mult(r / cosHalfTheta));
+	const sweepAngle = tangentA.sub(center).angleWith(tangentB.sub(center));
+	const numSegments = Math.max(2, Math.ceil(Math.abs(sweepAngle) / (Math.PI / 6) - 1e-6));
+	for (let s = 0; s <= numSegments; s++) newRing.push(tangentA.rotateAround(sweepAngle * (s / numSegments), center));
+}
 // src/data/bucket/fill_bucket.ts
 const EARCUT_MAX_RINGS$1 = 500;
 var FillBucket = class {
@@ -20573,6 +20055,8 @@ var FillBucket = class {
 		const bucketFeatures = [];
 		const globalProperties = new EvaluationParameters(this.zoom);
 		const needGeometry = this.layers[0]._featureFilter.needGeometry;
+		const roundedCornerDistanceInMeters = this.layers[0].paint.get("fill-rounded-corner-distance");
+		const roundedCornerDistance = roundedCornerDistanceInMeters > 0 ? getTileUnitsForMeters(roundedCornerDistanceInMeters, canonical) : 0;
 		for (const { feature, id, index, sourceLayerIndex } of features) {
 			const evaluationFeature = toEvaluationFeature(feature, needGeometry);
 			if (!this.layers[0]._featureFilter.filter(globalProperties, evaluationFeature, canonical)) continue;
@@ -20583,22 +20067,33 @@ var FillBucket = class {
 				type: feature.type,
 				sourceLayerIndex,
 				index,
-				geometry: needGeometry ? evaluationFeature.geometry : loadGeometry(feature),
+				geometry: roundPolygonCornersIfNeeded(needGeometry ? evaluationFeature.geometry : loadGeometry(feature), roundedCornerDistance),
 				patterns: {},
 				sortKey
 			};
+			if (!sortFeaturesByKey) {
+				this.addBucketFeature(bucketFeature, feature, options, canonical);
+				continue;
+			}
 			bucketFeatures.push(bucketFeature);
 		}
-		if (sortFeaturesByKey) bucketFeatures.sort((a, b) => a.sortKey - b.sortKey);
-		for (const bucketFeature of bucketFeatures) {
-			const { geometry, index, sourceLayerIndex } = bucketFeature;
-			if (this.hasDependencies) {
-				const patternFeature = addPatternDependencies("fill", this.layers, bucketFeature, { zoom: this.zoom }, options);
-				this.patternFeatures.push(patternFeature);
-			} else this.addFeature(bucketFeature, geometry, index, canonical, {}, options.subdivisionGranularity);
-			const feature = features[index].feature;
-			options.featureIndex.insert(feature, geometry, index, sourceLayerIndex, this.index);
-		}
+		if (!sortFeaturesByKey) return;
+		bucketFeatures.sort((a, b) => a.sortKey - b.sortKey);
+		for (const bucketFeature of bucketFeatures) this.addBucketFeature(bucketFeature, features[bucketFeature.index].feature, options, canonical);
+	}
+	/**
+	* Adds a feature to the bucket, or to the features waiting for their pattern, and to the feature index.
+	*
+	* Without a sort key, {@link populate} calls it as soon as a feature is read, so that its geometry can be
+	* garbage collected without waiting for the rest of the layer.
+	*/
+	addBucketFeature(bucketFeature, feature, options, canonical) {
+		const { geometry, index, sourceLayerIndex } = bucketFeature;
+		if (this.hasDependencies) {
+			const patternFeature = addPatternDependencies("fill", this.layers, bucketFeature, { zoom: this.zoom }, options);
+			this.patternFeatures.push(patternFeature);
+		} else this.addFeature(bucketFeature, geometry, index, canonical, {}, options.subdivisionGranularity);
+		options.featureIndex.insert(feature, geometry, index, sourceLayerIndex, this.index);
 	}
 	update(states, vtLayer, imagePositions) {
 		if (!this.stateDependentLayers.length) return;
@@ -20672,8 +20167,8 @@ register("FillBucket", FillBucket, { omit: ["layers", "patternFeatures"] });
 // src/style/style_layer/fill_style_layer_properties.g.ts
 let layout$4;
 const getLayout$3 = () => layout$4 = layout$4 || new Properties({ "fill-sort-key": new DataDrivenProperty(latest["layout_fill"]["fill-sort-key"], "fill-sort-key") });
-let paint$5;
-const getPaint$5 = () => paint$5 = paint$5 || new Properties({
+let paint$4;
+const getPaint$4 = () => paint$4 = paint$4 || new Properties({
 	"fill-antialias": new DataConstantProperty(latest["paint_fill"]["fill-antialias"], "fill-antialias"),
 	"fill-opacity": new DataDrivenProperty(latest["paint_fill"]["fill-opacity"], "fill-opacity"),
 	"fill-layer-opacity": new DataConstantProperty(latest["paint_fill"]["fill-layer-opacity"], "fill-layer-opacity"),
@@ -20687,7 +20182,7 @@ const getPaint$5 = () => paint$5 = paint$5 || new Properties({
 });
 var fill_style_layer_properties_g_default = {
 	get paint() {
-		return getPaint$5();
+		return getPaint$4();
 	},
 	get layout() {
 		return getLayout$3();
@@ -20701,6 +20196,10 @@ var FillStyleLayer = class extends StyleLayer {
 		super.recalculate(parameters, availableImages);
 		const outlineColor = this.paint._values["fill-outline-color"];
 		if (outlineColor.value.kind === "constant" && outlineColor.value.value === void 0) this.paint._values["fill-outline-color"] = this.paint._values["fill-color"];
+	}
+	/** Rebuilds the tiles when `fill-rounded-corner-distance` changes, since the bucket rounds the geometry by it. */
+	_paintPropertyRequiresRelayout(name) {
+		return name === "fill-rounded-corner-distance";
 	}
 	createBucket(parameters) {
 		return new FillBucket(parameters);
@@ -21108,168 +20607,6 @@ var VectorTile = class {
 		this.layers = layers;
 	}
 };
-// src/data/bucket/round_polygon_corners.ts
-/**
-* Rounds polygon corners by calculating arc points at each corner vertex.
-* A distance of zero or less disables rounding.
-* @param polygon - Collection of polygon rings (outer ring and hole rings)
-* @param distanceInTileUnits - Corner rounding distance in tile units, as returned by {@link getTileUnitsForMeters}
-*/
-function roundPolygonCornersIfNeeded(polygon, distanceInTileUnits) {
-	if (distanceInTileUnits <= 0 || !polygon || polygon.length === 0) return polygon;
-	return polygon.map((ring) => roundRing(ring, distanceInTileUnits));
-}
-/**
-* Converts a distance in meters to tile units at the center of the given tile. The result only
-* depends on the tile, so it is computed once per tile rather than once per feature.
-* @param distanceInMeters - Distance in meters
-* @param canonical - Canonical tile ID used for meter to tile unit conversion
-*/
-function getTileUnitsForMeters(distanceInMeters, canonical) {
-	const centerLocation = tileCoordinatesToLocation(EXTENT / 2, EXTENT / 2, canonical);
-	const meterInMercator = MercatorCoordinate.fromLngLat(centerLocation).meterInMercatorCoordinateUnits();
-	const tileUnitsPerMercator = (1 << canonical.z) * EXTENT;
-	return distanceInMeters * meterInMercator * tileUnitsPerMercator;
-}
-/**
-* Cosine of the sharpest turn between two walls that is still shaded as one curved surface, 35 degrees.
-* Rounded corners split their arc into steps of 30 degrees or less.
-*/
-const SMOOTH_WALL_MIN_DOT = Math.cos(35 * Math.PI / 180);
-/**
-* How many times longer than its neighbour a wall has to be to keep its own normal where they meet.
-*/
-const LONG_WALL_RATIO = 2;
-/**
-* Returns the normals of each wall of a rounded ring, indexed by the wall's end vertex, so that the
-* lighting blends across a rounded corner. Boundary and zero-length walls get `null`.
-* @param ring - Ring as passed to the bucket, closed or open
-*/
-function roundedWallNormals(ring) {
-	const perps = [null];
-	for (let p = 1; p < ring.length; p++) {
-		const edge = ring[p].sub(ring[p - 1]);
-		const isWall = !isBoundaryEdge(ring[p], ring[p - 1]) && edge.mag() > 0;
-		perps.push(isWall ? edge._perp() : null);
-	}
-	const last = ring.length - 1;
-	const isClosed = last > 1 && ring[0].equals(ring[last]);
-	const normals = [null];
-	for (let p = 1; p <= last; p++) {
-		const perp = perps[p];
-		if (!perp) {
-			normals.push(null);
-			continue;
-		}
-		const previous = isClosed && p === 1 ? perps[last] : perps[p - 1];
-		const next = isClosed && p === last ? perps[1] : perps[p + 1];
-		normals.push({
-			start: smoothNormal(perp, previous),
-			end: smoothNormal(perp, next)
-		});
-	}
-	return normals;
-}
-/**
-* Returns the normal of a wall at the vertex it shares with a neighbouring wall. At a shallow turn both
-* walls share one normal: the much longer wall's own, which keeps a straight wall evenly lit up to the
-* arc, or else their average weighted by length. At a sharp turn the wall keeps its own.
-* @param perp - Perpendicular of the wall, as long as the wall
-* @param neighbour - Perpendicular of the neighbouring wall, if there is one
-*/
-function smoothNormal(perp, neighbour) {
-	if (!neighbour) return perp.unit();
-	const length = perp.mag();
-	const neighbourLength = neighbour.mag();
-	if (perp.x * neighbour.x + perp.y * neighbour.y < SMOOTH_WALL_MIN_DOT * length * neighbourLength || length >= LONG_WALL_RATIO * neighbourLength) return perp.unit();
-	if (neighbourLength >= LONG_WALL_RATIO * length) return neighbour.unit();
-	return perp.add(neighbour)._unit();
-}
-/**
-* Rounds the corners of a single ring.
-*
-* Corners that tile clipping created are left sharp: they belong to the cut rather than to the
-* feature, and the neighbouring tile cuts the same feature elsewhere, so rounding them would leave
-* the two halves out of step. Every vertex ends up on the integer tile grid, because triangulation,
-* subdivision and the vertex buffers snap and deduplicate vertices there - arcs finer than a tile
-* unit would otherwise be merged only after they were triangulated, turning the mesh into spikes.
-*
-* A ring that collapses into fewer than three distinct vertices is returned unchanged.
-* @param ring - Ring to round, closed or open
-* @param distanceInTileUnits - Corner rounding distance, already converted to tile units
-*/
-function roundRing(ring, distanceInTileUnits) {
-	if (!ring || ring.length < 3) return ring;
-	const isClosed = ring[0].x === ring[ring.length - 1].x && ring[0].y === ring[ring.length - 1].y;
-	const vertexCount = isClosed ? ring.length - 1 : ring.length;
-	if (vertexCount < 3) return ring;
-	const newRing = [];
-	let previousIsBoundary = isBoundaryEdge(ring[vertexCount - 1], ring[0]);
-	for (let i = 0; i < vertexCount; i++) {
-		const previous = ring[(i - 1 + vertexCount) % vertexCount];
-		const current = ring[i];
-		const next = ring[(i + 1) % vertexCount];
-		const nextIsBoundary = isBoundaryEdge(current, next);
-		if (previousIsBoundary || nextIsBoundary) newRing.push(current.clone());
-		else appendRoundCorner(newRing, previous, current, next, distanceInTileUnits);
-		previousIsBoundary = nextIsBoundary;
-	}
-	const snapped = snapToIntegerGrid(newRing);
-	if (snapped.length < 3) return ring;
-	if (isClosed) snapped.push(snapped[0].clone());
-	return snapped;
-}
-/**
-* Rounds every vertex to the integer tile grid, dropping vertices that collapse onto their neighbour.
-* The ring is treated as closed, so the wrap-around duplicate is dropped as well.
-* @param ring - Ring to snap
-*/
-function snapToIntegerGrid(ring) {
-	const snapped = [];
-	for (const p of ring) {
-		const point = p.round();
-		const previous = snapped[snapped.length - 1];
-		if (previous?.x === point.x && previous?.y === point.y) continue;
-		snapped.push(point);
-	}
-	while (snapped.length > 1 && snapped[0].x === snapped[snapped.length - 1].x && snapped[0].y === snapped[snapped.length - 1].y) snapped.pop();
-	return snapped;
-}
-/**
-* Appends the arc that replaces one corner, or the corner itself when it is too shallow or too sharp
-* to round.
-* @param newRing - Ring being built, the arc points are appended to it
-* @param prev - Vertex before the corner
-* @param current - The corner
-* @param next - Vertex after the corner
-* @param distanceInTileUnits - Corner rounding distance, already converted to tile units
-*/
-function appendRoundCorner(newRing, prev, current, next, distanceInTileUnits) {
-	const ua = prev.sub(current);
-	const ub = next.sub(current);
-	const lenA = ua.mag();
-	const lenB = ub.mag();
-	if (lenA < 1e-6 || lenB < 1e-6) {
-		newRing.push(current.clone());
-		return;
-	}
-	ua._div(lenA);
-	ub._div(lenB);
-	const dot = ua.x * ub.x + ua.y * ub.y;
-	if (Math.abs(dot) > Math.cos(5 * Math.PI / 180)) {
-		newRing.push(current.clone());
-		return;
-	}
-	const maxEdgeLenPercent = .2;
-	const r = Math.min(distanceInTileUnits, lenA * maxEdgeLenPercent, lenB * maxEdgeLenPercent);
-	const tangentA = current.add(ua.mult(r));
-	const tangentB = current.add(ub.mult(r));
-	const cosHalfTheta = Math.sqrt((1 + dot) / 2);
-	const center = current.add(ua.add(ub)._unit()._mult(r / cosHalfTheta));
-	const sweepAngle = tangentA.sub(center).angleWith(tangentB.sub(center));
-	const numSegments = Math.max(2, Math.ceil(Math.abs(sweepAngle) / (Math.PI / 6) - 1e-6));
-	for (let s = 0; s <= numSegments; s++) newRing.push(tangentA.rotateAround(sweepAngle * (s / numSegments), center));
-}
 // src/data/bucket/fill_extrusion_bucket.ts
 const EARCUT_MAX_RINGS = 500;
 const FACTOR = Math.pow(2, 13);
@@ -21501,10 +20838,9 @@ const getLayout$2 = () => layout$2 = layout$2 || new Properties({
 	"fill-extrusion-rounded-corner-distance": new DataConstantProperty(latest["layout_fill-extrusion"]["fill-extrusion-rounded-corner-distance"], "fill-extrusion-rounded-corner-distance"),
 	"fill-extrusion-ground": new DataConstantProperty(latest["layout_fill-extrusion"]["fill-extrusion-ground"], "fill-extrusion-ground")
 });
-let paint$4;
-const getPaint$4 = () => paint$4 = paint$4 || new Properties({
+let paint$3;
+const getPaint$3 = () => paint$3 = paint$3 || new Properties({
 	"fill-extrusion-opacity": new DataDrivenProperty(latest["paint_fill-extrusion"]["fill-extrusion-opacity"], "fill-extrusion-opacity"),
-	"fill-extrusion-layer-opacity": new DataConstantProperty(latest["paint_fill-extrusion"]["fill-extrusion-layer-opacity"], "fill-extrusion-layer-opacity"),
 	"fill-extrusion-color": new DataDrivenProperty(latest["paint_fill-extrusion"]["fill-extrusion-color"], "fill-extrusion-color"),
 	"fill-extrusion-translate": new DataConstantProperty(latest["paint_fill-extrusion"]["fill-extrusion-translate"], "fill-extrusion-translate"),
 	"fill-extrusion-translate-anchor": new DataConstantProperty(latest["paint_fill-extrusion"]["fill-extrusion-translate-anchor"], "fill-extrusion-translate-anchor"),
@@ -21519,7 +20855,7 @@ const getPaint$4 = () => paint$4 = paint$4 || new Properties({
 });
 var fill_extrusion_style_layer_properties_g_default = {
 	get paint() {
-		return getPaint$4();
+		return getPaint$3();
 	},
 	get layout() {
 		return getLayout$2();
@@ -21614,6 +20950,196 @@ function checkIntersection(projectedBase, projectedTop, projectedQueryGeometry) 
 	}
 	return closestDistance === 1e400 ? false : closestDistance;
 }
+// src/data/bucket/heatmap_bucket.ts
+var HeatmapBucket = class extends CircleBucket {};
+register("HeatmapBucket", HeatmapBucket, { omit: ["layers"] });
+// src/style/style_layer/heatmap_style_layer_properties.g.ts
+let paint$2;
+const getPaint$2 = () => paint$2 = paint$2 || new Properties({
+	"heatmap-radius": new DataDrivenProperty(latest["paint_heatmap"]["heatmap-radius"], "heatmap-radius"),
+	"heatmap-weight": new DataDrivenProperty(latest["paint_heatmap"]["heatmap-weight"], "heatmap-weight"),
+	"heatmap-intensity": new DataConstantProperty(latest["paint_heatmap"]["heatmap-intensity"], "heatmap-intensity"),
+	"heatmap-color": new ColorRampProperty(latest["paint_heatmap"]["heatmap-color"], "heatmap-color"),
+	"heatmap-opacity": new DataConstantProperty(latest["paint_heatmap"]["heatmap-opacity"], "heatmap-opacity")
+});
+var heatmap_style_layer_properties_g_default = { get paint() {
+	return getPaint$2();
+} };
+// src/util/image.ts
+function createImage(image, { width, height }, channels, data) {
+	if (!data) data = new Uint8Array(width * height * channels);
+	else if (data instanceof Uint8ClampedArray) data = new Uint8Array(data.buffer);
+	else if (data.length !== width * height * channels) throw new RangeError(`mismatched image size. expected: ${data.length} but got: ${width * height * channels}`);
+	image.width = width;
+	image.height = height;
+	image.data = data;
+	return image;
+}
+function resizeImage(image, { width, height }, channels) {
+	if (width === image.width && height === image.height) return;
+	const newImage = createImage({}, {
+		width,
+		height
+	}, channels);
+	copyImage(image, newImage, {
+		x: 0,
+		y: 0
+	}, {
+		x: 0,
+		y: 0
+	}, {
+		width: Math.min(image.width, width),
+		height: Math.min(image.height, height)
+	}, channels);
+	image.width = width;
+	image.height = height;
+	image.data = newImage.data;
+}
+function copyImage(srcImg, dstImg, srcPt, dstPt, size, channels) {
+	if (size.width === 0 || size.height === 0) return dstImg;
+	if (size.width > srcImg.width || size.height > srcImg.height || srcPt.x > srcImg.width - size.width || srcPt.y > srcImg.height - size.height) throw new RangeError("out of range source coordinates for image copy");
+	if (size.width > dstImg.width || size.height > dstImg.height || dstPt.x > dstImg.width - size.width || dstPt.y > dstImg.height - size.height) throw new RangeError("out of range destination coordinates for image copy");
+	const srcData = srcImg.data;
+	const dstData = dstImg.data;
+	if (srcData === dstData) throw new Error("srcData equals dstData, so image is already copied");
+	for (let y = 0; y < size.height; y++) {
+		const srcOffset = ((srcPt.y + y) * srcImg.width + srcPt.x) * channels;
+		const dstOffset = ((dstPt.y + y) * dstImg.width + dstPt.x) * channels;
+		for (let i = 0; i < size.width * channels; i++) dstData[dstOffset + i] = srcData[srcOffset + i];
+	}
+	return dstImg;
+}
+/**
+* An image with alpha color value
+*/
+var AlphaImage = class AlphaImage {
+	constructor(size, data) {
+		createImage(this, size, 1, data);
+	}
+	resize(size) {
+		resizeImage(this, size, 1);
+	}
+	clone() {
+		return new AlphaImage({
+			width: this.width,
+			height: this.height
+		}, new Uint8Array(this.data));
+	}
+	static copy(srcImg, dstImg, srcPt, dstPt, size) {
+		copyImage(srcImg, dstImg, srcPt, dstPt, size, 1);
+	}
+};
+/**
+* An object to store image data not premultiplied, because ImageData is not premultiplied.
+* Premultiplication is applied in JS before uploading to a texture.
+*/
+var RGBAImage = class RGBAImage {
+	constructor(size, data) {
+		createImage(this, size, 4, data);
+	}
+	resize(size) {
+		resizeImage(this, size, 4);
+	}
+	replace(data, copy) {
+		if (copy) this.data.set(data);
+		else if (data instanceof Uint8ClampedArray) this.data = new Uint8Array(data.buffer);
+		else this.data = data;
+	}
+	clone() {
+		return new RGBAImage({
+			width: this.width,
+			height: this.height
+		}, new Uint8Array(this.data));
+	}
+	static copy(srcImg, dstImg, srcPt, dstPt, size) {
+		copyImage(srcImg, dstImg, srcPt, dstPt, size, 4);
+	}
+	setPixel(row, col, value) {
+		const rLocation = (row * this.width + col) * 4;
+		this.data[rLocation + 0] = Math.round(value.r * 255 / value.a);
+		this.data[rLocation + 1] = Math.round(value.g * 255 / value.a);
+		this.data[rLocation + 2] = Math.round(value.b * 255 / value.a);
+		this.data[rLocation + 3] = Math.round(value.a * 255);
+	}
+};
+register("AlphaImage", AlphaImage);
+register("RGBAImage", RGBAImage);
+// src/util/color_ramp.ts
+/**
+* Given an expression that should evaluate to a color ramp,
+* return a RGBA image representing that ramp expression.
+*/
+function renderColorRamp(params) {
+	const evaluationGlobals = {};
+	const width = params.resolution || 256;
+	const height = params.clips ? params.clips.length : 1;
+	const image = params.image || new RGBAImage({
+		width,
+		height
+	});
+	if (!isPowerOfTwo(width)) throw new Error(`width is not a power of 2 - ${width}`);
+	const renderPixel = (stride, index, progress) => {
+		evaluationGlobals[params.evaluationKey] = progress;
+		const pxColor = params.expression.evaluate(evaluationGlobals);
+		image.setPixel(stride / 4 / width, index / 4, pxColor);
+	};
+	if (!params.clips) for (let i = 0, j = 0; i < width; i++, j += 4) {
+		const progress = i / (width - 1);
+		renderPixel(0, j, progress);
+	}
+	else for (let clip = 0, stride = 0; clip < height; ++clip, stride += width * 4) for (let i = 0, j = 0; i < width; i++, j += 4) {
+		const progress = i / (width - 1);
+		const { start, end } = params.clips[clip];
+		const evaluationProgress = start * (1 - progress) + end * progress;
+		renderPixel(stride, j, evaluationProgress);
+	}
+	return image;
+}
+// src/style/style_layer/heatmap_style_layer.ts
+const HEATMAP_FULL_RENDER_FBO_KEY = "big-fb";
+/**
+* A style layer that defines a heatmap
+*/
+var HeatmapStyleLayer = class extends StyleLayer {
+	createBucket(options) {
+		return new HeatmapBucket(options);
+	}
+	constructor(layer, globalState) {
+		super(layer, heatmap_style_layer_properties_g_default, globalState);
+		this.heatmapFbos = /* @__PURE__ */ new Map();
+		this._updateColorRamp();
+	}
+	_handleSpecialPaintPropertyUpdate(name) {
+		if (name === "heatmap-color") this._updateColorRamp();
+	}
+	_updateColorRamp() {
+		const expression = this._transitionablePaint._values["heatmap-color"].value.expression;
+		this.colorRamp = renderColorRamp({
+			expression,
+			evaluationKey: "heatmapDensity",
+			image: this.colorRamp
+		});
+		this.colorRampTexture = null;
+	}
+	resize() {
+		if (this.heatmapFbos.has("big-fb")) this.heatmapFbos.delete(HEATMAP_FULL_RENDER_FBO_KEY);
+	}
+	queryRadius(bucket) {
+		return getMaximumPaintValue("heatmap-radius", this, bucket);
+	}
+	queryIntersectsFeature({ queryGeometry, feature, featureState, geometry, projectedCamera, pixelsToTileUnits, unwrappedTileID, getElevation }) {
+		return circleIntersection({
+			queryGeometry,
+			size: this.paint.get("heatmap-radius").evaluate(feature, featureState) * pixelsToTileUnits,
+			projectedCamera,
+			unwrappedTileID,
+			getElevation
+		}, geometry);
+	}
+	hasOffscreenPass() {
+		return this.paint.get("heatmap-opacity") !== 0 && !this.isHidden();
+	}
+};
 // node_modules/@maplibre/geojson-vt/dist/geojson-vt.mjs
 /**
 * calculate simplification data using optimized Douglas-Peucker algorithm
@@ -24200,7 +23726,7 @@ function interpolate(vertices, heights, runOf) {
 }
 // src/data/bucket/line_bucket.ts
 const EXTRUDE_SCALE = 63;
-const COS_HALF_SHARP_CORNER = Math.cos(75 / 2 * (Math.PI / 180));
+const COS_HALF_SHARP_CORNER = Math.cos(37.5 * (Math.PI / 180));
 const SHARP_CORNER_OFFSET = 15;
 const DEG_PER_TRIANGLE = 20;
 /**
@@ -24214,6 +23740,11 @@ const MAX_OFFSET_MITER_LENGTH = 2;
 * corner that sharp is offset forwards past its neighbours instead of sideways.
 */
 const OFFSET_FALLBACK_START = 3;
+/**
+* Dash pattern for a feature whose data-driven `line-dasharray` evaluates to null. One dash with no gap
+* draws a solid line, the same as a layer without `line-dasharray`.
+*/
+const DEFAULT_DASHARRAY = [1];
 /**
 * Returns the vector `line-offset` moves a vertex along when the vertex sits on a segment close to a join.
 *
@@ -24238,7 +23769,7 @@ function offsetNormalNearJoin(normal, offsetNormal) {
 function dashesOffsetLine(layer) {
 	return !!layer.paint.get("line-dasharray").constantOr(1) && layer.paint.get("line-offset").constantOr(1) !== 0;
 }
-const LINE_DISTANCE_SCALE = 1 / 2;
+const LINE_DISTANCE_SCALE = .5;
 const WHOLE_LINE = {
 	start: 0,
 	end: 1
@@ -24282,6 +23813,7 @@ var LineBucket = class {
 		}
 		const profile = this.layers[0].layout.get("line-elevation-profile");
 		this.elevated = !profile.isConstant() || !!profile.constantOr("");
+		this.occluded = this.layers.some((layer) => layer.paint.get("line-occlusion-opacity") > 0);
 		this.vertexHeight = 0;
 		this.vertexGround = 1;
 		this.tangentX = 1;
@@ -24310,21 +23842,33 @@ var LineBucket = class {
 				dashes: {},
 				sortKey
 			};
+			if (!sortFeaturesByKey) {
+				this.addBucketFeature(bucketFeature, feature, options, canonical);
+				continue;
+			}
 			bucketFeatures.push(bucketFeature);
 		}
-		if (sortFeaturesByKey) bucketFeatures.sort((a, b) => {
+		if (!sortFeaturesByKey) return;
+		bucketFeatures.sort((a, b) => {
 			return a.sortKey - b.sortKey;
 		});
-		for (const bucketFeature of bucketFeatures) {
-			const { geometry, index, sourceLayerIndex } = bucketFeature;
-			if (this.hasDependencies) {
-				if (hasPattern("line", this.layers, options)) addPatternDependencies("line", this.layers, bucketFeature, { zoom: this.zoom }, options);
-				else if (this.hasLineDasharray(this.layers)) this.addLineDashDependencies(this.layers, bucketFeature, this.zoom, options);
-				this.patternFeatures.push(bucketFeature);
-			} else this.addFeature(bucketFeature, geometry, index, canonical, {}, {}, options.subdivisionGranularity);
-			const feature = features[index].feature;
-			options.featureIndex.insert(feature, geometry, index, sourceLayerIndex, this.index);
-		}
+		for (const bucketFeature of bucketFeatures) this.addBucketFeature(bucketFeature, features[bucketFeature.index].feature, options, canonical);
+	}
+	/**
+	* Adds a feature to the bucket, or to the features waiting for their pattern or dash, and to the feature
+	* index.
+	*
+	* Without a sort key, {@link populate} calls it as soon as a feature is read, so that its geometry can be
+	* garbage collected without waiting for the rest of the layer.
+	*/
+	addBucketFeature(bucketFeature, feature, options, canonical) {
+		const { geometry, index, sourceLayerIndex } = bucketFeature;
+		if (this.hasDependencies) {
+			if (hasPattern("line", this.layers, options)) addPatternDependencies("line", this.layers, bucketFeature, { zoom: this.zoom }, options);
+			else if (this.hasLineDasharray(this.layers)) this.addLineDashDependencies(this.layers, bucketFeature, this.zoom, options);
+			this.patternFeatures.push(bucketFeature);
+		} else this.addFeature(bucketFeature, geometry, index, canonical, {}, {}, options.subdivisionGranularity);
+		options.featureIndex.insert(feature, geometry, index, sourceLayerIndex, this.index);
 	}
 	update(states, vtLayer, imagePositions, dashPositions) {
 		if (!this.stateDependentLayers.length) return;
@@ -24391,7 +23935,7 @@ var LineBucket = class {
 		this.scaledDistance = 0;
 		this.totalDistance = 0;
 		const granularity = canonical ? subdivisionGranularity.line.getGranularityForZoomLevel(canonical.z) : 1;
-		vertices = subdivideVertexLine(vertices, this.elevated ? Math.max(granularity, ELEVATED_GRANULARITY) : granularity);
+		vertices = subdivideVertexLine(vertices, this.elevated || this.occluded ? Math.max(granularity, ELEVATED_GRANULARITY) : granularity);
 		let heights = null;
 		let ground = null;
 		if (this.elevated) ({vertices, heights, ground} = elevateLine(vertices, this.elevationRuns, canonical ? ELEVATION_REACH_METERS * getTileUnitsForMeters(1, canonical) : 0));
@@ -24641,21 +24185,27 @@ var LineBucket = class {
 		}
 		return false;
 	}
+	/**
+	* Adds the dash patterns that each layer with a data-driven `line-dasharray` needs for this feature.
+	*
+	* When the expression fails for a feature, it falls back to the property default, which is null for
+	* `line-dasharray`. Those features get {@link DEFAULT_DASHARRAY}.
+	*/
 	addLineDashDependencies(layers, bucketFeature, zoom, options) {
 		for (const layer of layers) {
 			const dasharrayProperty = layer.paint.get("line-dasharray");
 			if (!dasharrayProperty || dasharrayProperty.value.kind === "constant") continue;
 			const round = layer.layout.get("line-cap").evaluate(bucketFeature, {}) === "round";
 			const min = {
-				dasharray: dasharrayProperty.value.evaluate({ zoom: zoom - 1 }, bucketFeature, {}),
+				dasharray: dasharrayProperty.value.evaluate({ zoom: zoom - 1 }, bucketFeature, {}) ?? DEFAULT_DASHARRAY,
 				round
 			};
 			const mid = {
-				dasharray: dasharrayProperty.value.evaluate({ zoom }, bucketFeature, {}),
+				dasharray: dasharrayProperty.value.evaluate({ zoom }, bucketFeature, {}) ?? DEFAULT_DASHARRAY,
 				round
 			};
 			const max = {
-				dasharray: dasharrayProperty.value.evaluate({ zoom: zoom + 1 }, bucketFeature, {}),
+				dasharray: dasharrayProperty.value.evaluate({ zoom: zoom + 1 }, bucketFeature, {}) ?? DEFAULT_DASHARRAY,
 				round
 			};
 			const minKey = `${min.dasharray.join(",")},${min.round}`;
@@ -24699,8 +24249,8 @@ const getLayout$1 = () => layout$1 = layout$1 || new Properties({
 	"line-rounded-corner-distance": new DataConstantProperty(latest["layout_line"]["line-rounded-corner-distance"], "line-rounded-corner-distance"),
 	"line-elevation-profile": new DataDrivenProperty(latest["layout_line"]["line-elevation-profile"], "line-elevation-profile")
 });
-let paint$3;
-const getPaint$3 = () => paint$3 = paint$3 || new Properties({
+let paint$1;
+const getPaint$1 = () => paint$1 = paint$1 || new Properties({
 	"line-opacity": new DataDrivenProperty(latest["paint_line"]["line-opacity"], "line-opacity"),
 	"line-layer-opacity": new DataConstantProperty(latest["paint_line"]["line-layer-opacity"], "line-layer-opacity"),
 	"line-layer-blend": new DataConstantProperty(latest["paint_line"]["line-layer-blend"], "line-layer-blend"),
@@ -24714,12 +24264,13 @@ const getPaint$3 = () => paint$3 = paint$3 || new Properties({
 	"line-dasharray": new CrossFadedDataDrivenProperty(latest["paint_line"]["line-dasharray"], "line-dasharray"),
 	"line-pattern": new CrossFadedDataDrivenProperty(latest["paint_line"]["line-pattern"], "line-pattern"),
 	"line-gradient": new ColorRampProperty(latest["paint_line"]["line-gradient"], "line-gradient"),
+	"line-occlusion-opacity": new DataConstantProperty(latest["paint_line"]["line-occlusion-opacity"], "line-occlusion-opacity"),
 	"line-pitch-alignment": new DataConstantProperty(latest["paint_line"]["line-pitch-alignment"], "line-pitch-alignment"),
 	"line-depth-occlusion-factor": new DataConstantProperty(latest["paint_line"]["line-depth-occlusion-factor"], "line-depth-occlusion-factor")
 });
 var line_style_layer_properties_g_default = {
 	get paint() {
-		return getPaint$3();
+		return getPaint$1();
 	},
 	get layout() {
 		return getLayout$1();
@@ -24778,6 +24329,16 @@ var LineStyleLayer = class extends StyleLayer {
 	isElevated() {
 		const profile = this.layout.get("line-elevation-profile");
 		return !profile.isConstant() || !!profile.constantOr("");
+	}
+	/** The opacity the parts of the line hidden behind 3D features are drawn at; 0 when they are not drawn. */
+	occlusionOpacity() {
+		if (this.isElevated() && this.paint.get("line-depth-occlusion-factor") === 0) return 0;
+		return this.paint.get("line-occlusion-opacity");
+	}
+	/** Rebuilds the tiles when the hidden parts start or stop being drawn, since the bucket is then cut finer. */
+	_paintPropertyRequiresRelayout(name, oldValue, newValue) {
+		const drawn = (value) => value.value !== void 0 && value.value !== 0;
+		return name === "line-occlusion-opacity" && drawn(oldValue) !== drawn(newValue);
 	}
 	recalculate(parameters, availableImages) {
 		super.recalculate(parameters, availableImages);
@@ -26045,64 +25606,69 @@ function joinChunks(line) {
 	}
 	return points;
 }
-function mergeFromRight(merged, rightIndex, leftKey, rightKey, line) {
-	const i = rightIndex[leftKey];
+function removeLine(output, line) {
+	const lines = output.get(line.feature);
+	lines.delete(line);
+	if (!lines.size) output.delete(line.feature);
+}
+function mergeFromRight(output, rightIndex, leftKey, rightKey, line) {
+	const target = rightIndex[leftKey];
 	delete rightIndex[leftKey];
-	rightIndex[rightKey] = i;
-	const target = merged[i];
+	rightIndex[rightKey] = target;
 	target.last.next = line.first;
 	target.last = line.last;
-	return i;
+	removeLine(output, line);
+	return target;
 }
-function mergeFromLeft(merged, leftIndex, leftKey, rightKey, line) {
-	const i = leftIndex[rightKey];
+function mergeFromLeft(output, leftIndex, leftKey, rightKey, line) {
+	const target = leftIndex[rightKey];
 	delete leftIndex[rightKey];
-	leftIndex[leftKey] = i;
-	const target = merged[i];
+	leftIndex[leftKey] = target;
 	line.last.next = target.first;
 	target.first = line.first;
-	return i;
+	removeLine(output, line);
+	return target;
 }
 function mergeLines(features) {
 	const leftIndex = {};
 	const rightIndex = {};
-	const merged = [];
+	const output = /* @__PURE__ */ new Map();
 	for (const feature of features) {
 		const text = feature.text ? feature.text.toString() : null;
-		const chunk = {
-			points: feature.geometry[0],
-			next: null
-		};
-		const line = {
-			feature,
-			first: chunk,
-			last: chunk
-		};
-		if (!text) {
-			merged.push(line);
-			continue;
+		const lines = /* @__PURE__ */ new Set();
+		for (const points of feature.geometry) {
+			const chunk = {
+				points,
+				next: null
+			};
+			lines.add({
+				feature,
+				first: chunk,
+				last: chunk
+			});
 		}
-		const leftKey = getKey(text, line), rightKey = getKey(text, line, true);
-		if (leftKey in rightIndex && rightKey in leftIndex && rightIndex[leftKey] !== leftIndex[rightKey]) {
-			const j = mergeFromLeft(merged, leftIndex, leftKey, rightKey, line);
-			const i = mergeFromRight(merged, rightIndex, leftKey, rightKey, merged[j]);
-			delete leftIndex[leftKey];
-			delete rightIndex[rightKey];
-			rightIndex[getKey(text, merged[i], true)] = i;
-			merged[j].feature.geometry = null;
-		} else if (leftKey in rightIndex) mergeFromRight(merged, rightIndex, leftKey, rightKey, line);
-		else if (rightKey in leftIndex) mergeFromLeft(merged, leftIndex, leftKey, rightKey, line);
-		else {
-			const i = merged.push(line) - 1;
-			leftIndex[leftKey] = i;
-			rightIndex[rightKey] = i;
+		output.set(feature, lines);
+		if (!text) continue;
+		for (const line of lines) {
+			const leftKey = getKey(text, line), rightKey = getKey(text, line, true);
+			if (leftKey in rightIndex && rightKey in leftIndex && rightIndex[leftKey] !== leftIndex[rightKey]) {
+				const left = mergeFromRight(output, rightIndex, leftKey, rightKey, mergeFromLeft(output, leftIndex, leftKey, rightKey, line));
+				delete leftIndex[leftKey];
+				delete rightIndex[rightKey];
+				rightIndex[getKey(text, left, true)] = left;
+			} else if (leftKey in rightIndex) mergeFromRight(output, rightIndex, leftKey, rightKey, line);
+			else if (rightKey in leftIndex) mergeFromLeft(output, leftIndex, leftKey, rightKey, line);
+			else {
+				leftIndex[leftKey] = line;
+				rightIndex[rightKey] = line;
+			}
 		}
 	}
 	const result = [];
-	for (const line of merged) {
-		const feature = line.feature;
-		if (!feature.geometry) continue;
-		if (line.first.next) feature.geometry[0] = joinChunks(line);
+	for (const [feature, lines] of output) {
+		const geometry = [];
+		for (const line of lines) geometry.push(line.first.next ? joinChunks(line) : line.first.points);
+		feature.geometry = geometry;
 		result.push(feature);
 	}
 	return result;
@@ -27608,6 +27174,7 @@ var PbfReader = class {
 	}
 	readSVarint() {
 		const num = this.readVarint();
+		if (num < 4294967296) return num >>> 1 ^ -(num & 1);
 		return num % 2 === 1 ? (num + 1) / -2 : num / 2;
 	}
 	readBoolean() {
@@ -28304,6 +27871,7 @@ function writeUtf8From(buf, str, pos, i) {
 	}
 	return pos;
 }
+// src/style/style_image.ts
 function isStyleImageWebGLData(data) {
 	return typeof data?.renderWithWebGL === "function";
 }
@@ -29265,7 +28833,7 @@ function getLineLength(line) {
 	return lineLength;
 }
 function getAngleWindowSize(shapedText, glyphSize, boxScale) {
-	return shapedText ? 3 / 5 * glyphSize * boxScale : 0;
+	return shapedText ? .6 * glyphSize * boxScale : 0;
 }
 function getShapedLabelLength(shapedText, shapedIcon) {
 	return Math.max(shapedText ? shapedText.right - shapedText.left : 0, shapedIcon ? shapedIcon.right - shapedIcon.left : 0);
@@ -30537,9 +30105,9 @@ var SymbolBucket = class {
 		const globalProperties = new EvaluationParameters(this.zoom);
 		const keepUpright = layout.get("text-keep-upright");
 		for (const { feature, id, index, sourceLayerIndex } of features) {
-			const needGeometry = layer._featureFilter.needGeometry;
+			const { needGeometry, needCamera } = layer._featureFilter;
 			const evaluationFeature = toEvaluationFeature(feature, needGeometry);
-			if (!layer._featureFilter.filter(globalProperties, evaluationFeature, canonical)) continue;
+			if (!needCamera && !layer._featureFilter.filter(globalProperties, evaluationFeature, canonical)) continue;
 			if (!needGeometry) evaluationFeature.geometry = loadGeometry(feature);
 			if (pointPlacement && feature.type === 1 && isEveryPointOutsideTile(evaluationFeature.geometry)) continue;
 			let text;
@@ -30958,8 +30526,8 @@ const getLayout = () => layout = layout || new Properties({
 	"symbol-anchor-offset": new DataDrivenProperty(latest["layout_symbol"]["symbol-anchor-offset"], "symbol-anchor-offset"),
 	"symbol-anchor-offset-alignment": new DataConstantProperty(latest["layout_symbol"]["symbol-anchor-offset-alignment"], "symbol-anchor-offset-alignment")
 });
-let paint$2;
-const getPaint$2 = () => paint$2 = paint$2 || new Properties({
+let paint;
+const getPaint = () => paint = paint || new Properties({
 	"icon-opacity": new DataDrivenProperty(latest["paint_symbol"]["icon-opacity"], "icon-opacity"),
 	"icon-color": new DataDrivenProperty(latest["paint_symbol"]["icon-color"], "icon-color"),
 	"icon-halo-color": new DataDrivenProperty(latest["paint_symbol"]["icon-halo-color"], "icon-halo-color"),
@@ -30981,7 +30549,7 @@ const getPaint$2 = () => paint$2 = paint$2 || new Properties({
 });
 var symbol_style_layer_properties_g_default = {
 	get paint() {
-		return getPaint$2();
+		return getPaint();
 	},
 	get layout() {
 		return getLayout();
@@ -31066,7 +30634,7 @@ var SymbolStyleLayer = class SymbolStyleLayer extends StyleLayer {
 			this.paint._values[overridable] = new PossiblyEvaluatedPropertyValue(overridden.property, expression, overridden.parameters);
 		}
 	}
-	_handleOverridablePaintPropertyUpdate(name, oldValue, newValue) {
+	_paintPropertyRequiresRelayout(name, oldValue, newValue) {
 		if (!this.layout || oldValue.isDataDriven() || newValue.isDataDriven()) return false;
 		return SymbolStyleLayer.hasPaintOverride(this.layout, name);
 	}
@@ -31105,83 +30673,20 @@ function getIconPadding(layout, feature, canonical, pixelRatio = 1) {
 		values[3] * pixelRatio
 	];
 }
-// src/style/style_layer/background_style_layer_properties.g.ts
-let paint$1;
-const getPaint$1 = () => paint$1 = paint$1 || new Properties({
-	"background-color": new DataConstantProperty(latest["paint_background"]["background-color"], "background-color"),
-	"background-pattern": new CrossFadedProperty(latest["paint_background"]["background-pattern"], "background-pattern"),
-	"background-opacity": new DataConstantProperty(latest["paint_background"]["background-opacity"], "background-opacity")
-});
-var background_style_layer_properties_g_default = { get paint() {
-	return getPaint$1();
-} };
-var BackgroundStyleLayer = class extends StyleLayer {
-	constructor(layer, globalState) {
-		super(layer, background_style_layer_properties_g_default, globalState);
-	}
-};
-// src/style/style_layer/raster_style_layer_properties.g.ts
-let paint;
-const getPaint = () => paint = paint || new Properties({
-	"raster-opacity": new DataConstantProperty(latest["paint_raster"]["raster-opacity"], "raster-opacity"),
-	"raster-layer-blend": new DataConstantProperty(latest["paint_raster"]["raster-layer-blend"], "raster-layer-blend"),
-	"raster-hue-rotate": new DataConstantProperty(latest["paint_raster"]["raster-hue-rotate"], "raster-hue-rotate"),
-	"raster-brightness-min": new DataConstantProperty(latest["paint_raster"]["raster-brightness-min"], "raster-brightness-min"),
-	"raster-brightness-max": new DataConstantProperty(latest["paint_raster"]["raster-brightness-max"], "raster-brightness-max"),
-	"raster-saturation": new DataConstantProperty(latest["paint_raster"]["raster-saturation"], "raster-saturation"),
-	"raster-contrast": new DataConstantProperty(latest["paint_raster"]["raster-contrast"], "raster-contrast"),
-	"resampling": new DataConstantProperty(latest["paint_raster"]["resampling"], "resampling"),
-	"raster-resampling": new DataConstantProperty(latest["paint_raster"]["raster-resampling"], "raster-resampling"),
-	"raster-fade-duration": new DataConstantProperty(latest["paint_raster"]["raster-fade-duration"], "raster-fade-duration")
-});
-var raster_style_layer_properties_g_default = { get paint() {
-	return getPaint();
-} };
-var RasterStyleLayer = class extends StyleLayer {
-	constructor(layer, globalState) {
-		super(layer, raster_style_layer_properties_g_default, globalState);
-	}
-};
-var CustomStyleLayer = class extends StyleLayer {
-	constructor(implementation, globalState) {
-		super(implementation, {}, globalState);
-		this.onAdd = (map) => {
-			if (this.implementation.onAdd) this.implementation.onAdd(map, map.painter.context.gl);
-		};
-		this.onRemove = (map) => {
-			if (this.implementation.onRemove) this.implementation.onRemove(map, map.painter.context.gl);
-		};
-		this.implementation = implementation;
-	}
-	is3D() {
-		return this.implementation.renderingMode === "3d";
-	}
-	hasOffscreenPass() {
-		return this.implementation.prerender !== void 0;
-	}
-	recalculate() {}
-	updateTransitions() {}
-	hasTransition() {
-		return false;
-	}
-	serialize() {
-		throw new Error("Custom layers cannot be serialized");
-	}
-};
-// src/style/create_style_layer.ts
-function createStyleLayer(layer, globalState) {
-	if (layer.type === "custom") return new CustomStyleLayer(layer, globalState);
+// src/style/create_worker_style_layer.ts
+/**
+* Instantiates a style layer for a bucket-producing layer type, or returns `null` for layer types
+* that do not produce vector tile buckets.
+*/
+function createWorkerStyleLayer(layer, globalState) {
 	switch (layer.type) {
-		case "background": return new BackgroundStyleLayer(layer, globalState);
 		case "circle": return new CircleStyleLayer(layer, globalState);
-		case "color-relief": return new ColorReliefStyleLayer(layer, globalState);
 		case "fill": return new FillStyleLayer(layer, globalState);
 		case "fill-extrusion": return new FillExtrusionStyleLayer(layer, globalState);
 		case "heatmap": return new HeatmapStyleLayer(layer, globalState);
-		case "hillshade": return new HillshadeStyleLayer(layer, globalState);
 		case "line": return new LineStyleLayer(layer, globalState);
-		case "raster": return new RasterStyleLayer(layer, globalState);
 		case "symbol": return new SymbolStyleLayer(layer, globalState);
+		default: return null;
 	}
 }
 // node_modules/@maplibre/vt-pbf/dist/index.es.js
@@ -33112,62 +32617,58 @@ function decodeVarintInt64Value(bytes, pos) {
 	pos.set(index);
 	return value;
 }
+/**
+* Decodes `numValues` unsigned varints of up to 64 bits into doubles, which hold them exactly up to 53 bits, and
+* moves `offset` past the last one. The low 32 bits and the bits above them are accumulated separately, since the
+* bitwise operators only keep 32 bits. Based on https://github.com/mapbox/pbf/blob/main/index.js
+* @throws If a varint is longer than 10 bytes, or if `src` ends before all values are decoded. A varint takes at
+* least one byte, so a `src` with fewer bytes left than `numValues` throws before anything is allocated or decoded.
+*/
 function decodeVarintFloat64(src, offset, numValues) {
+	let position = offset.get();
+	if (numValues > src.length - position) throw truncatedVarintsError(src, numValues);
 	const dst = new Float64Array(numValues);
-	for (let i = 0; i < numValues; i++) dst[i] = decodeVarintFloat64Value(src, offset);
+	for (let i = 0; i < numValues; i++) {
+		let b = src[position++];
+		let low = b & 127;
+		if (b < 128) {
+			dst[i] = low;
+			continue;
+		}
+		b = src[position++];
+		low |= (b & 127) << 7;
+		if (b < 128) {
+			dst[i] = low;
+			continue;
+		}
+		b = src[position++];
+		low |= (b & 127) << 14;
+		if (b < 128) {
+			dst[i] = low;
+			continue;
+		}
+		b = src[position++];
+		low |= (b & 127) << 21;
+		if (b < 128) {
+			dst[i] = low;
+			continue;
+		}
+		b = src[position++];
+		low |= (b & 15) << 28;
+		let high = (b & 112) >> 4;
+		for (let shift = 3; b >= 128; shift += 7) {
+			if (shift > 31) throw new Error("Expected varint not more than 10 bytes");
+			b = src[position++];
+			high |= (b & 127) << shift;
+		}
+		dst[i] = (high >>> 0) * 4294967296 + (low >>> 0);
+	}
+	if (position > src.length) throw truncatedVarintsError(src, numValues);
+	offset.set(position);
 	return dst;
 }
-function decodeVarintFloat64Value(buf, offset) {
-	let val;
-	let b;
-	b = buf[offset.get()];
-	offset.increment();
-	val = b & 127;
-	if (b < 128) return val;
-	b = buf[offset.get()];
-	offset.increment();
-	val |= (b & 127) << 7;
-	if (b < 128) return val;
-	b = buf[offset.get()];
-	offset.increment();
-	val |= (b & 127) << 14;
-	if (b < 128) return val;
-	b = buf[offset.get()];
-	offset.increment();
-	val |= (b & 127) << 21;
-	if (b < 128) return val;
-	b = buf[offset.get()];
-	val |= (b & 15) << 28;
-	return decodeVarintRemainder(val, buf, offset);
-}
-function decodeVarintRemainder(l, buf, offset) {
-	let h;
-	let b;
-	b = buf[offset.get()];
-	offset.increment();
-	h = (b & 112) >> 4;
-	if (b < 128) return h * 4294967296 + (l >>> 0);
-	b = buf[offset.get()];
-	offset.increment();
-	h |= (b & 127) << 3;
-	if (b < 128) return h * 4294967296 + (l >>> 0);
-	b = buf[offset.get()];
-	offset.increment();
-	h |= (b & 127) << 10;
-	if (b < 128) return h * 4294967296 + (l >>> 0);
-	b = buf[offset.get()];
-	offset.increment();
-	h |= (b & 127) << 17;
-	if (b < 128) return h * 4294967296 + (l >>> 0);
-	b = buf[offset.get()];
-	offset.increment();
-	h |= (b & 127) << 24;
-	if (b < 128) return h * 4294967296 + (l >>> 0);
-	b = buf[offset.get()];
-	offset.increment();
-	h |= (b & 1) << 31;
-	if (b < 128) return h * 4294967296 + (l >>> 0);
-	throw new Error("Expected varint not more than 10 bytes");
+function truncatedVarintsError(src, numValues) {
+	return /* @__PURE__ */ new Error(`Unexpected end of buffer while decoding varints (expected ${numValues} values, buffer length ${src.length})`);
 }
 function decodeFastPfor(encodedBytes, expectedValueCount, encodedByteLength, offset) {
 	return decodeFastPforWithWorkspace(encodedBytes, expectedValueCount, encodedByteLength, offset, createFastPforWireDecodeWorkspace(encodedByteLength >>> 2));
@@ -33747,8 +33248,11 @@ var BitVector = class {
 };
 // node_modules/@maplibre/mlt/dist/decoding/unpackNullableUtils.js
 /**
-* Generic unpacking function.
-* Reconstructs the full array by inserting default values at null positions.
+* Reconstructs the full array of a nullable column, placing each value of the compact data stream at the position of
+* its presence bit and the default value at the positions that have none.
+*
+* The presence bits are read a byte at a time, so that eight absent positions cost one comparison and a byte that
+* holds values only visits its set bits.
 *
 * @param dataStream The compact data stream containing only non-null values
 * @param presentBits BitVector indicating which positions have values (null if non-nullable)
@@ -33759,8 +33263,20 @@ function unpackNullable(dataStream, presentBits, defaultValue) {
 	if (!presentBits) return dataStream;
 	const size = presentBits.size();
 	const result = new dataStream.constructor(size);
+	if (defaultValue !== 0 && defaultValue !== 0n) result.fill(defaultValue);
+	const presence = presentBits.getBuffer();
+	const numBytes = size + 7 >> 3;
+	const lastByteMask = 255 >> (numBytes << 3) - size;
 	let counter = 0;
-	for (let i = 0; i < size; i++) result[i] = presentBits.get(i) ? dataStream[counter++] : defaultValue;
+	for (let byteIndex = 0; byteIndex < numBytes; byteIndex++) {
+		const position = byteIndex << 3;
+		let bits = presence[byteIndex] & (byteIndex === numBytes - 1 ? lastByteMask : 255);
+		while (bits !== 0) {
+			const bit = 31 - Math.clz32(bits & -bits);
+			result[position + bit] = dataStream[counter++];
+			bits &= bits - 1;
+		}
+	}
 	return result;
 }
 /**
@@ -33853,7 +33369,7 @@ function decodeUint64sLE(encodedValues, pos, numValues) {
 	return values;
 }
 const TEXT_DECODER_MIN_LENGTH = 12;
-const utf8TextDecoder = new TextDecoder();
+const utf8TextDecoder = new TextDecoder("utf-8", { ignoreBOM: true });
 function decodeString$2(buf, pos, end) {
 	if (end - pos >= TEXT_DECODER_MIN_LENGTH) return utf8TextDecoder.decode(buf.subarray(pos, end));
 	return readUtf8(buf, pos, end);
@@ -34143,8 +33659,7 @@ function getVectorType(streamMetadata, sizeOrNullabilityBuffer, data, offset, va
 		if (isDeltaRleSequenceVarintWidth(data, offset, varintWidth)) return VectorType.SEQUENCE;
 		return streamMetadata.numValues === 1 ? VectorType.CONST : VectorType.FLAT;
 	}
-	const byteOffset = offset.get();
-	const values = new Int32Array(data.buffer, data.byteOffset + byteOffset, 4);
+	const values = decodePhysicalLevelTechnique(data, offset, streamMetadata);
 	offset.set(savedOffset);
 	const zigZagOne = 2;
 	if (values[2] === zigZagOne && values[3] === zigZagOne) return VectorType.SEQUENCE;
@@ -35638,7 +35153,7 @@ function mapScalarType(typeCode) {
 	};
 }
 // node_modules/@maplibre/mlt/dist/metadata/tileset/embeddedTilesetMetadataDecoder.js
-const textDecoder = new TextDecoder();
+const textDecoder = new TextDecoder("utf-8", { ignoreBOM: true });
 const SUPPORTED_COLUMN_TYPES = "0-3(ID), 4(GEOMETRY), 10-29(scalars), 30(STRUCT), 31(MAP)";
 const SUPPORTED_FIELD_TYPES = "10-29(scalars), 30(STRUCT), 31(MAP)";
 /**
@@ -35826,14 +35341,25 @@ function decodeIdColumn(tile, columnMetadata, offset, columnName, idDataStreamMe
 	}
 	throw new Error("Vector type not supported for id column.");
 }
+new TextEncoder();
 const PAGE_SIZE = normalizePageSize(DEFAULT_PAGE_SIZE);
 PAGE_SIZE / 32 * 4;
 3 * PAGE_SIZE / 256 + PAGE_SIZE | 0;
+BigInt(Number.MAX_SAFE_INTEGER);
 // src/source/vector_tile_mlt.ts
+/** Returns a copy of an MLT feature's properties with every `bigint` turned into a `number`. */
+function toNumberProperties(properties) {
+	const result = {};
+	for (const key in properties) {
+		const value = properties[key];
+		result[key] = typeof value === "bigint" ? Number(value) : value;
+	}
+	return result;
+}
 var MLTVectorTileFeature = class {
 	constructor(feature, extent) {
 		this._featureData = feature;
-		this.properties = this._featureData.properties || {};
+		this.properties = toNumberProperties(this._featureData.properties);
 		switch (this._featureData.geometry?.type) {
 			case GEOMETRY_TYPE.POINT:
 			case GEOMETRY_TYPE.MULTIPOINT:
@@ -35977,11 +35503,12 @@ var FeatureIndex = class {
 		if (filterLayerIDs && !layerIDs.some((id) => filterLayerIDs.has(id))) return;
 		const sourceLayerName = this.sourceLayerCoder.decode(sourceLayerIndex);
 		const feature = this.vtLayers[sourceLayerName].feature(featureIndex);
-		if (filter.needGeometry) {
-			const evaluationFeature = toEvaluationFeature(feature, true);
-			if (!filter.filter(new EvaluationParameters(this.tileID.overscaledZ), evaluationFeature, this.tileID.canonical)) return;
-		} else if (!filter.filter(new EvaluationParameters(this.tileID.overscaledZ), feature)) return;
 		const id = this.getId(feature, sourceLayerName);
+		this.setPromotedId(feature, sourceLayerName, id);
+		const canonical = this.tileID.canonical;
+		const filterFeature = filter.needGeometry ? queryEvaluationFeature(feature) : void 0;
+		if (!filter.filter(new EvaluationParameters(this.tileID.overscaledZ), filterFeature ?? feature, canonical)) return;
+		const evaluationFeature = filterFeature ?? queryEvaluationFeature(feature);
 		for (const layerID of layerIDs) {
 			if (filterLayerIDs && !filterLayerIDs.has(layerID)) continue;
 			const styleLayer = styleLayers[layerID];
@@ -35989,8 +35516,8 @@ var FeatureIndex = class {
 			let featureState = {};
 			if (id && sourceFeatureState) featureState = sourceFeatureState.getState(styleLayer.sourceLayer || "_geojsonTileLayer", id);
 			const serializedLayer = { ...serializedLayers[layerID] };
-			serializedLayer.paint = evaluateProperties(serializedLayer.paint, styleLayer.paint, feature, featureState, availableImages);
-			serializedLayer.layout = evaluateProperties(serializedLayer.layout, styleLayer.layout, feature, featureState, availableImages);
+			serializedLayer.paint = evaluateProperties(serializedLayer.paint, styleLayer.paint, evaluationFeature, featureState, canonical, availableImages);
+			serializedLayer.layout = evaluateProperties(serializedLayer.layout, styleLayer.layout, evaluationFeature, featureState, canonical, availableImages);
 			const intersectionZ = !intersectionTest || intersectionTest(feature, styleLayer, featureState);
 			if (!intersectionZ) continue;
 			const geojsonFeature = new GeoJSONFeature(feature, this.z, this.x, this.y, id, worldCoordinateHelper);
@@ -36025,8 +35552,16 @@ var FeatureIndex = class {
 		}
 		return id;
 	}
+	setPromotedId(feature, sourceLayerId, id) {
+		if (this.promoteId && sourceLayerId === "_geojsonTileLayer" && id !== void 0) feature.id = id;
+	}
 };
 register("FeatureIndex", FeatureIndex, { omit: ["rawTileData", "sourceLayerCoder"] });
+/** Supplies geometry to spatial expressions only when the feature contains coordinates. */
+function queryEvaluationFeature(feature) {
+	const evaluated = toEvaluationFeature(feature, true);
+	return evaluated.geometry.some((ring) => ring.length > 0) ? evaluated : feature;
+}
 /**
 * Whether a possibly-evaluated property still has to be evaluated against a feature, as a
 * data-driven one does.
@@ -36045,10 +35580,10 @@ function needsEvaluating(value) {
 * A property the layer does not carry as a possibly-evaluated value, or one that is already a plain
 * value, is passed through as it is.
 */
-function evaluateProperties(serializedProperties, styleLayerProperties, feature, featureState, availableImages) {
+function evaluateProperties(serializedProperties, styleLayerProperties, feature, featureState, canonical, availableImages) {
 	return Object.fromEntries(Object.keys(serializedProperties ?? {}).map((key) => {
 		const value = styleLayerProperties instanceof PossiblyEvaluated ? styleLayerProperties.get(key) : null;
-		return [key, needsEvaluating(value) ? value.evaluate(feature, featureState, void 0, availableImages) : value];
+		return [key, needsEvaluating(value) ? value.evaluate(feature, featureState, canonical, availableImages) : value];
 	}));
 }
 function topDownFeatureComparator(a, b) {
@@ -36067,16 +35602,17 @@ var StyleLayerIndex = class {
 	}
 	update(layerConfigs, removedIds, globalState) {
 		for (const layerConfig of layerConfigs) {
+			const layer = createWorkerStyleLayer(layerConfig, globalState);
+			if (!layer) {
+				this._remove(layerConfig.id);
+				continue;
+			}
 			this._layerConfigs[layerConfig.id] = layerConfig;
-			const layer = this._layers[layerConfig.id] = createStyleLayer(layerConfig, globalState);
+			this._layers[layerConfig.id] = layer;
 			layer._featureFilter = featureFilter(layer.filter, `layers[${layerConfig.id}].filter`, globalState);
 			if (this.keyCache[layerConfig.id]) delete this.keyCache[layerConfig.id];
 		}
-		for (const id of removedIds) {
-			delete this.keyCache[id];
-			delete this._layerConfigs[id];
-			delete this._layers[id];
-		}
+		for (const id of removedIds) this._remove(id);
 		this.familiesBySource = Object.create(null);
 		const groups = groupByLayout(Object.values(this._layerConfigs), this.keyCache);
 		for (const layerConfigs of groups) {
@@ -36091,6 +35627,11 @@ var StyleLayerIndex = class {
 			sourceLayerFamilies ||= sourceGroup[sourceLayerId] = [];
 			sourceLayerFamilies.push(layers);
 		}
+	}
+	_remove(id) {
+		delete this.keyCache[id];
+		delete this._layerConfigs[id];
+		delete this._layers[id];
 	}
 };
 // src/render/glyph_atlas.ts
@@ -36188,6 +35729,7 @@ var WorkerTile = class {
 			for (let index = 0; index < sourceLayer.length; index++) {
 				const feature = sourceLayer.feature(index);
 				const id = featureIndex.getId(feature, sourceLayerId);
+				featureIndex.setPromotedId(feature, sourceLayerId, id);
 				features.push({
 					feature,
 					id,
@@ -36636,6 +36178,196 @@ var VectorTileWorkerSource = class {
 		this.tileState.removeLoaded(params.uid);
 	}
 };
+// src/data/dem_data.ts
+/**
+* DEMData is a data structure for decoding, backfilling, and storing elevation data for processing in the hillshade shaders
+* data can be populated either from a png raw image tile or from serialized data sent back from a worker. When data is initially
+* loaded from a image tile, we decode the pixel values using the appropriate decoding formula, but we store the
+* elevation data as an Int32 value. we add 65536 (2^16) to eliminate negative values and enable the use of
+* integer overflow when creating the texture used in the hillshadePrepare step.
+*
+* DEMData also handles the backfilling of data from a tile's neighboring tiles. This is necessary because we use a pixel's 8
+* surrounding pixel values to compute the slope at that pixel, and we cannot accurately calculate the slope at pixels on a
+* tile's edge without backfilling from neighboring tiles.
+*/
+var DEMData = class DEMData {
+	static {
+		this.byteViewCache = /* @__PURE__ */ new WeakMap();
+	}
+	/**
+	* Constructs a `DEMData` object
+	* @param uid - the tile's unique id
+	* @param data - RGBAImage data has uniform 2px padding on all sides: square tile edge size defines stride
+	// and dim is calculated as stride - 4.
+	* @param encoding - the encoding type of the data
+	* @param redFactor - the red channel factor used to unpack the data, used for `custom` encoding only
+	* @param greenFactor - the green channel factor used to unpack the data, used for `custom` encoding only
+	* @param blueFactor - the blue channel factor used to unpack the data, used for `custom` encoding only
+	* @param baseShift - the base shift used to unpack the data, used for `custom` encoding only
+	*/
+	constructor(uid, data, encoding, redFactor = 1, greenFactor = 1, blueFactor = 1, baseShift = 0) {
+		this.uid = uid;
+		if (data.height !== data.width) throw new RangeError("DEM tiles must be square");
+		if (encoding && ![
+			"mapbox",
+			"terrarium",
+			"custom"
+		].includes(encoding)) {
+			warnOnce(`"${encoding}" is not a valid encoding type. Valid types include "mapbox", "terrarium" and "custom".`);
+			return;
+		}
+		this.stride = data.height;
+		const dim = this.dim = data.height - 4;
+		this.data = new Uint32Array(data.data.buffer);
+		DEMData.byteViewCache.set(this, new Uint8Array(this.data.buffer));
+		switch (encoding) {
+			case "terrarium":
+				this.redFactor = 256;
+				this.greenFactor = 1;
+				this.blueFactor = 1 / 256;
+				this.baseShift = 32768;
+				break;
+			case "custom":
+				this.redFactor = redFactor;
+				this.greenFactor = greenFactor;
+				this.blueFactor = blueFactor;
+				this.baseShift = baseShift;
+				break;
+			default:
+				this.redFactor = 6553.6;
+				this.greenFactor = 25.6;
+				this.blueFactor = .1;
+				this.baseShift = 1e4;
+		}
+		for (let y = -2; y < dim + 2; y++) {
+			const offset = this._idx(0, Math.max(0, Math.min(dim - 1, y)));
+			if (y < 0 || y >= dim) this.data.copyWithin(this._idx(0, y), offset, offset + dim);
+			this.data.fill(this.data[offset], this._idx(-2, y), this._idx(0, y));
+			this.data.fill(this.data[offset + dim - 1], this._idx(dim, y), this._idx(dim + 1, y) + 1);
+		}
+		const pixels = this._getByteView();
+		this.min = Number.MAX_SAFE_INTEGER;
+		this.max = Number.MIN_SAFE_INTEGER;
+		for (let x = 0; x < dim; x++) for (let y = 0; y < dim; y++) {
+			const index = this._idx(x, y) * 4;
+			const ele = this._unpackAtIndex(pixels, index);
+			if (ele > this.max) this.max = ele;
+			if (ele < this.min) this.min = ele;
+		}
+	}
+	get(x, y) {
+		const pixels = this._getByteView();
+		const index = this._idx(x, y) * 4;
+		return this._unpackAtIndex(pixels, index);
+	}
+	/** `sampleBilinear`, with a point past the border read at the border, as the DEM texture clamps one. */
+	sampleBilinearClamped(x, y) {
+		const last = this.dim - .001;
+		return this.sampleBilinear(Math.max(-1, Math.min(last, x)), Math.max(-1, Math.min(last, y)));
+	}
+	sampleBilinear(x, y) {
+		const cx = Math.floor(x);
+		const cy = Math.floor(y);
+		if (cx < -1 || cx >= this.dim || cy < -1 || cy >= this.dim) throw new RangeError(`Out of range source coordinates for DEM data. x: ${x}, y: ${y}, dim: ${this.dim}`);
+		const pixels = this._getByteView();
+		const index = ((cy + 2) * this.stride + cx + 2) * 4;
+		const strideByteWidth = this.stride * 4;
+		const tx = x - cx;
+		const ty = y - cy;
+		const z00 = this._unpackAtIndex(pixels, index);
+		const z10 = this._unpackAtIndex(pixels, index + 4);
+		const z01 = this._unpackAtIndex(pixels, index + strideByteWidth);
+		const z11 = this._unpackAtIndex(pixels, index + strideByteWidth + 4);
+		return z00 * (1 - tx) * (1 - ty) + z10 * tx * (1 - ty) + z01 * (1 - tx) * ty + z11 * tx * ty;
+	}
+	getUnpackVector() {
+		return [
+			this.redFactor,
+			this.greenFactor,
+			this.blueFactor,
+			this.baseShift
+		];
+	}
+	_idx(x, y) {
+		if (x < -2 || x >= this.dim + 2 || y < -2 || y >= this.dim + 2) throw new RangeError(`Out of range source coordinates for DEM data. x: ${x}, y: ${y}, dim: ${this.dim}`);
+		return (y + 2) * this.stride + (x + 2);
+	}
+	unpack(r, g, b) {
+		return r * this.redFactor + g * this.greenFactor + b * this.blueFactor - this.baseShift;
+	}
+	pack(v) {
+		return packDEMData(v, this.getUnpackVector());
+	}
+	getPixels() {
+		return new RGBAImage({
+			width: this.stride,
+			height: this.stride
+		}, this._getByteView());
+	}
+	backfillBorder(borderTile, dx, dy) {
+		if (this.dim !== borderTile.dim) throw new Error("dem dimension mismatch");
+		let xMin = dx * this.dim, xMax = dx * this.dim + this.dim, yMin = dy * this.dim, yMax = dy * this.dim + this.dim;
+		switch (dx) {
+			case -1:
+				xMin = xMax - 2;
+				break;
+			case 1: xMax = xMin + 2;
+		}
+		switch (dy) {
+			case -1:
+				yMin = yMax - 2;
+				break;
+			case 1: yMax = yMin + 2;
+		}
+		const ox = -dx * this.dim;
+		const oy = -dy * this.dim;
+		for (let y = yMin; y < yMax; y++) for (let x = xMin; x < xMax; x++) this.data[this._idx(x, y)] = borderTile.data[this._idx(x + ox, y + oy)];
+	}
+	_getByteView() {
+		let byteView = DEMData.byteViewCache.get(this);
+		if (byteView?.buffer !== this.data.buffer) {
+			byteView = new Uint8Array(this.data.buffer);
+			DEMData.byteViewCache.set(this, byteView);
+		}
+		return byteView;
+	}
+	_unpackAtIndex(pixels, index) {
+		return this.unpack(pixels[index], pixels[index + 1], pixels[index + 2]);
+	}
+};
+/**
+* Packs an elevation into the RGB channels that {@link DEMData.unpack} decodes with the given
+* unpack vector `[redFactor, greenFactor, blueFactor, baseShift]`.
+*
+* A channel whose factor is 0 contributes nothing to the decoded elevation, so it packs to 0 and
+* takes no part in the scale the other channels are quantized by. When all three factors are 0
+* every color decodes to `-baseShift`, and the packed color is black.
+*/
+function packDEMData(v, unpackVector) {
+	const redFactor = unpackVector[0];
+	const greenFactor = unpackVector[1];
+	const blueFactor = unpackVector[2];
+	const baseShift = unpackVector[3];
+	const factors = [
+		redFactor,
+		greenFactor,
+		blueFactor
+	].filter((factor) => factor !== 0);
+	if (factors.length === 0) return {
+		r: 0,
+		g: 0,
+		b: 0
+	};
+	const minScale = Math.min(...factors);
+	const vScaled = Math.round((v + baseShift) / minScale);
+	const packChannel = (factor) => factor === 0 ? 0 : Math.floor(vScaled * minScale / factor) % 256;
+	return {
+		r: packChannel(redFactor),
+		g: packChannel(greenFactor),
+		b: packChannel(blueFactor)
+	};
+}
+register("DEMData", DEMData);
 // src/source/raster_dem_tile_worker_source.ts
 var RasterDEMTileWorkerSource = class {
 	constructor() {

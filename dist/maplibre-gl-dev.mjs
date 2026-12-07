@@ -1,6 +1,6 @@
 /**
 * MapLibre GL JS
-* @license 3-Clause BSD. Full text of license: https://github.com/maplibre/maplibre-gl-js/blob/v6.20.0-transit.1-terrain.6/LICENSE.txt
+* @license 3-Clause BSD. Full text of license: https://github.com/maplibre/maplibre-gl-js/blob/v6.20.0-transit.1-terrain.7/LICENSE.txt
 */
 // \0rolldown/runtime.js
 var __create = Object.create;
@@ -11,12 +11,14 @@ var __getProtoOf = Object.getPrototypeOf;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
 var __commonJSMin = (cb, mod) => () => (mod || (cb((mod = { exports: {} }).exports, mod, mod.exports), cb = null), mod.exports);
 var __copyProps = (to, from, except, desc) => {
-	if (from && typeof from === "object" || typeof from === "function") for (var keys = __getOwnPropNames(from), i = 0, n = keys.length, key; i < n; i++) {
-		key = keys[i];
-		if (!__hasOwnProp.call(to, key) && key !== except) __defProp(to, key, {
-			get: ((k) => from[k]).bind(null, key),
-			enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable
-		});
+	if (from && typeof from === "object" || typeof from === "function") {
+		for (let key of __getOwnPropNames(from)) if (!__hasOwnProp.call(to, key) && key !== except) {
+			desc = __getOwnPropDesc(from, key);
+			__defProp(to, key, {
+				get: desc && desc.get && !desc.configurable ? desc.get : () => from[key],
+				enumerable: !desc || desc.enumerable
+			});
+		}
 	}
 	return to;
 };
@@ -1635,18 +1637,6 @@ var v8_default = {
 				]
 			},
 			"property-type": "data-driven"
-		},
-		"fill-extrusion-layer-opacity": {
-			"type": "number",
-			"default": 1,
-			"minimum": 0,
-			"maximum": 1,
-			"transition": true,
-			"expression": {
-				"interpolated": true,
-				"parameters": ["zoom", "global-state"]
-			},
-			"property-type": "data-constant"
 		},
 		"fill-extrusion-color": {
 			"type": "color",
@@ -10280,6 +10270,19 @@ terrain["shading"] ||= {
 };
 const layoutLine = latest.layout_line;
 const paintLine = latest.paint_line;
+paintLine["line-occlusion-opacity"] ||= {
+	"type": "number",
+	"default": 0,
+	"minimum": 0,
+	"maximum": 1,
+	"transition": true,
+	"doc": "Opacity multiplier (multiplies `line-opacity`) of the parts of the line hidden behind 3D features nearer the camera: fill extrusions, 3D custom layers and the terrain. 0 hides them, 1 draws them as the rest of the line.",
+	"expression": {
+		"interpolated": true,
+		"parameters": ["zoom"]
+	},
+	"property-type": "data-constant"
+};
 layoutLine["line-rounded-corner-distance"] ||= {
 	"type": "number",
 	"default": 0,
@@ -10332,7 +10335,7 @@ if (!layoutLine["line-elevation-profile"]) {
 		"property-type": "data-constant"
 	};
 }
-if (!layoutSymbol["symbol-elevation-profile"]) layoutSymbol["symbol-elevation-profile"] = {
+layoutSymbol["symbol-elevation-profile"] ||= {
 	"type": "string",
 	"default": "",
 	"doc": "Heights along the feature, in the format of `line-elevation-profile`. Each symbol placed within reach of a run takes the run's height under its anchor, measured from sea level or, for a `~` run, from the terrain, in place of `symbol-height-offset` and `symbol-height-anchor`. A symbol off every run keeps those.",
@@ -10440,7 +10443,7 @@ layoutFillExtrusion["fill-extrusion-ground"] ||= {
 	"property-type": "data-constant"
 };
 // package.json
-var version$2 = "6.20.0-transit.1-terrain.6";
+var version$2 = "6.20.0-transit.1-terrain.7";
 // node_modules/@mapbox/point-geometry/index.js
 /**
 * A standalone point geometry with useful accessor, comparison, and
@@ -14999,6 +15002,7 @@ let ImageRequest;
 	};
 })(ImageRequest || (ImageRequest = {}));
 ImageRequest.resetRequestQueue();
+// src/util/request_manager.ts
 var RequestManager = class {
 	constructor(transformRequestFn) {
 		this._transformRequestFn = transformRequestFn ?? null;
@@ -15248,78 +15252,6 @@ var MapStyleImageMissingEvent = class extends MapLibreEvent {
 		super("styleimagemissing", data);
 	}
 };
-// src/style/validate_style.ts
-const validateStyle = validateStyleMin;
-/**
-* The source types the spec has a schema for, and therefore the only ones it can judge. Taken from
-* the spec itself so the two cannot drift apart.
-*/
-const SPEC_SOURCE_TYPES = new Set(Object.keys(latest).filter((key) => key.startsWith("source_")).map((key) => key.slice(7).replaceAll("_", "-")));
-/**
-* The sources whose type the spec has no schema for, so it rejects them outright even though we
-* render them: `canvas`, and anything registered with {@link addSourceType}. They are the renderer's
-* business rather than the spec's, so the spec's complaints about them are dropped -- otherwise
-* `map.setStyle(map.getStyle())` would fail on a source the user added correctly.
-*
-* Each such source produces a single error keyed by `sources.<id>`, which is what is matched here.
-* @param style - the style about to be validated
-* @returns the `sources.<id>` key prefixes whose errors should be ignored
-*/
-function unjudgeableSourceKeys(style) {
-	return Object.entries(style.sources ?? {}).filter(([, source]) => !SPEC_SOURCE_TYPES.has(source.type)).map(([id]) => `sources.${id}`);
-}
-/**
-* Validates a whole style and emits what it finds, ignoring the sources the spec cannot judge.
-*
-* @param emitter - the object to fire {@link ErrorEvent}s on
-* @param style - the style to validate
-* @returns whether validation failed, i.e. whether the caller should give up on the style
-*/
-function validateStyleAndEmit(emitter, style) {
-	const ignored = unjudgeableSourceKeys(style);
-	return emitValidationErrors(emitter, validateStyle(style).filter(({ message }) => !ignored.some((key) => message.startsWith(`${key}:`) || message.startsWith(`${key}.`))));
-}
-/**
-* Emits everything a validator found, and reports whether any of it was severe enough to abort.
-*
-* Warnings are logged rather than emitted as errors: the style still renders, just not necessarily
-* as its author intended (e.g. a filter mixing deprecated syntax into an expression tree). Treating
-* them as errors would abort the whole style load and leave a blank map.
-* See https://github.com/maplibre/maplibre-style-spec/issues/1751
-*
-* @param emitter - the object to fire {@link ErrorEvent}s on
-* @param errors - what validation turned up, if anything
-* @returns whether validation failed, i.e. whether the caller should give up on the value
-*/
-function emitValidationErrors(emitter, errors) {
-	let hasErrors = false;
-	for (const error of errors) {
-		if (error.severity === "warning") {
-			warnOnce(error.message);
-			continue;
-		}
-		emitter.fire(new ErrorEvent(new Error(error.message)));
-		hasErrors = true;
-	}
-	return hasErrors;
-}
-/**
-* Runs a validator over a value and emits whatever it finds.
-*
-* @param emitter - the object to fire {@link ErrorEvent}s on
-* @param validator - the validator to run, e.g. {@link validateFilter}
-* @param params - what to validate: the `value`, plus whatever context the validator needs, such as
-* the `key` locating it in the style, or the surrounding `style` that {@link validateStyle.layer} looks at
-* @param options - setter options; validation is skipped entirely when `validate` is `false`
-* @returns whether validation failed, i.e. whether the caller should give up on the value
-*/
-function validateAndEmit(emitter, validator, params, options) {
-	if (options?.validate === false) return false;
-	return emitValidationErrors(emitter, validator({
-		styleSpec: latest,
-		...params
-	}));
-}
 // src/style/zoom_history.ts
 var ZoomHistory = class {
 	constructor() {
@@ -15928,8 +15860,8 @@ var StyleLayer = class extends Evented {
 		if (properties.layout) this._unevaluatedLayout = new Layout(properties.layout, `layers[${this.id}].layout`, globalState);
 		if (properties.paint) {
 			this._transitionablePaint = new Transitionable(properties.paint, `layers[${this.id}].paint`, globalState);
-			for (const property in layer.paint) this.setPaintProperty(property, layer.paint[property], { validate: false });
-			for (const property in layer.layout) this.setLayoutProperty(property, layer.layout[property], { validate: false });
+			for (const property in layer.paint) this.setPaintProperty(property, layer.paint[property]);
+			for (const property in layer.layout) this.setLayoutProperty(property, layer.layout[property]);
 			this._transitioningPaint = this._transitionablePaint.untransitioned();
 			this.paint = new PossiblyEvaluated(properties.paint);
 		}
@@ -15989,7 +15921,7 @@ var StyleLayer = class extends Evented {
 	getVisibilityAffectingGlobalStateRefs() {
 		return this._visibilityExpression.getGlobalStateRefs();
 	}
-	setLayoutProperty(name, value, options = {}) {
+	setLayoutProperty(name, value) {
 		if (name === "visibility") {
 			this.visibility = value;
 			this._visibilityExpression.setValue(value);
@@ -16000,7 +15932,6 @@ var StyleLayer = class extends Evented {
 			this.fire(new ErrorEvent(/* @__PURE__ */ new Error(name + ERROR_PAINT_NOT_LAYOUT)));
 			return;
 		}
-		if (value !== null && value !== void 0 && this._validate(validateStyle.layoutProperty, `layers.${this.id}.layout.${name}`, name, value, options)) return;
 		this._unevaluatedLayout.setValue(name, value);
 	}
 	getPaintProperty(name) {
@@ -16013,12 +15944,11 @@ var StyleLayer = class extends Evented {
 			return this._transitionablePaint.getValue(name);
 		}
 	}
-	setPaintProperty(name, value, options = {}) {
+	setPaintProperty(name, value) {
 		if (name === "visibility" || this._unevaluatedLayout?.hasProperty(name)) {
 			this.fire(new ErrorEvent(/* @__PURE__ */ new Error(name + ERROR_LAYOUT_NOT_PAINT)));
 			return false;
 		}
-		if (value !== null && value !== void 0 && this._validate(validateStyle.paintProperty, `layers.${this.id}.paint.${name}`, name, value, options)) return false;
 		if (name.endsWith("-transition")) {
 			this._transitionablePaint.setTransition(name.slice(0, -11), value || void 0);
 			return false;
@@ -16030,11 +15960,21 @@ var StyleLayer = class extends Evented {
 			this._transitionablePaint.setValue(name, value);
 			this._handleSpecialPaintPropertyUpdate(name);
 			const newValue = this._transitionablePaint._values[name].value;
-			return newValue.isDataDriven() || wasDataDriven || isCrossFadedProperty || this._handleOverridablePaintPropertyUpdate(name, oldValue, newValue);
+			return newValue.isDataDriven() || wasDataDriven || isCrossFadedProperty || this._paintPropertyRequiresRelayout(name, oldValue, newValue);
 		}
 	}
 	_handleSpecialPaintPropertyUpdate(_) {}
-	_handleOverridablePaintPropertyUpdate(name, oldValue, newValue) {
+	/**
+	* @internal
+	* Whether changing a paint property means the layer's tiles have to be laid out again. `setPaintProperty`
+	* already rebuilds them for data-driven and cross-faded values; a layer overrides this for paint
+	* properties that shape its buckets in other ways. By default no other property does.
+	* @param name - The paint property being changed
+	* @param oldValue - Its value before the change
+	* @param newValue - Its value after the change
+	* @returns `true` to rebuild the layer's tiles
+	*/
+	_paintPropertyRequiresRelayout(name, oldValue, newValue) {
 		return false;
 	}
 	isHidden(zoom = this.minzoom, roundMinZoom = false) {
@@ -16081,14 +16021,6 @@ var StyleLayer = class extends Evented {
 			return value !== void 0 && !(key === "layout" && !Object.keys(value).length) && !(key === "paint" && !Object.keys(value).length);
 		});
 	}
-	_validate(validate, key, name, value, options = {}) {
-		return validateAndEmit(this, validate, {
-			key,
-			layerType: this.type,
-			objectKey: name,
-			value
-		}, options);
-	}
 	is3D() {
 		return false;
 	}
@@ -16130,6 +16062,623 @@ const isRasterStyleLayer = (layer) => layer.type === "raster";
 var RasterStyleLayer = class extends StyleLayer {
 	constructor(layer, globalState) {
 		super(layer, raster_style_layer_properties_g_default, globalState);
+	}
+};
+// src/style/style_layer/hillshade_style_layer_properties.g.ts
+let paint$8;
+const getPaint$8 = () => paint$8 = paint$8 || new Properties({
+	"hillshade-illumination-direction": new DataConstantProperty(latest["paint_hillshade"]["hillshade-illumination-direction"], "hillshade-illumination-direction"),
+	"hillshade-illumination-altitude": new DataConstantProperty(latest["paint_hillshade"]["hillshade-illumination-altitude"], "hillshade-illumination-altitude"),
+	"hillshade-illumination-anchor": new DataConstantProperty(latest["paint_hillshade"]["hillshade-illumination-anchor"], "hillshade-illumination-anchor"),
+	"hillshade-exaggeration": new DataConstantProperty(latest["paint_hillshade"]["hillshade-exaggeration"], "hillshade-exaggeration"),
+	"hillshade-shadow-color": new DataConstantProperty(latest["paint_hillshade"]["hillshade-shadow-color"], "hillshade-shadow-color"),
+	"hillshade-highlight-color": new DataConstantProperty(latest["paint_hillshade"]["hillshade-highlight-color"], "hillshade-highlight-color"),
+	"hillshade-accent-color": new DataConstantProperty(latest["paint_hillshade"]["hillshade-accent-color"], "hillshade-accent-color"),
+	"hillshade-method": new DataConstantProperty(latest["paint_hillshade"]["hillshade-method"], "hillshade-method"),
+	"resampling": new DataConstantProperty(latest["paint_hillshade"]["resampling"], "resampling")
+});
+var hillshade_style_layer_properties_g_default = { get paint() {
+	return getPaint$8();
+} };
+// src/style/style_layer/hillshade_style_layer.ts
+const isHillshadeStyleLayer = (layer) => layer.type === "hillshade";
+var HillshadeStyleLayer = class extends StyleLayer {
+	constructor(layer, globalState) {
+		super(layer, hillshade_style_layer_properties_g_default, globalState);
+		this.recalculate({
+			zoom: 0,
+			zoomHistory: {}
+		}, void 0);
+	}
+	getIlluminationProperties() {
+		let direction = this.paint.get("hillshade-illumination-direction").values;
+		let altitude = this.paint.get("hillshade-illumination-altitude").values;
+		let highlightColor = this.paint.get("hillshade-highlight-color").values;
+		let shadowColor = this.paint.get("hillshade-shadow-color").values;
+		const numIlluminationSources = Math.max(direction.length, altitude.length, highlightColor.length, shadowColor.length);
+		direction = direction.concat(Array(numIlluminationSources - direction.length).fill(direction.at(-1)));
+		altitude = altitude.concat(Array(numIlluminationSources - altitude.length).fill(altitude.at(-1)));
+		highlightColor = highlightColor.concat(Array(numIlluminationSources - highlightColor.length).fill(highlightColor.at(-1)));
+		shadowColor = shadowColor.concat(Array(numIlluminationSources - shadowColor.length).fill(shadowColor.at(-1)));
+		const altitudeRadians = altitude.map(degreesToRadians);
+		return {
+			directionRadians: direction.map(degreesToRadians),
+			altitudeRadians,
+			shadowColor,
+			highlightColor
+		};
+	}
+	hasOffscreenPass() {
+		return this.paint.get("hillshade-exaggeration") !== 0 && !this.isHidden();
+	}
+};
+// src/style/style_layer/color_relief_style_layer_properties.g.ts
+let paint$7;
+const getPaint$7 = () => paint$7 = paint$7 || new Properties({
+	"color-relief-opacity": new DataConstantProperty(latest["paint_color-relief"]["color-relief-opacity"], "color-relief-opacity"),
+	"color-relief-color": new ColorRampProperty(latest["paint_color-relief"]["color-relief-color"], "color-relief-color"),
+	"resampling": new DataConstantProperty(latest["paint_color-relief"]["resampling"], "resampling")
+});
+var color_relief_style_layer_properties_g_default = { get paint() {
+	return getPaint$7();
+} };
+// src/util/image.ts
+function createImage(image, { width, height }, channels, data) {
+	if (!data) data = new Uint8Array(width * height * channels);
+	else if (data instanceof Uint8ClampedArray) data = new Uint8Array(data.buffer);
+	else if (data.length !== width * height * channels) throw new RangeError(`mismatched image size. expected: ${data.length} but got: ${width * height * channels}`);
+	image.width = width;
+	image.height = height;
+	image.data = data;
+	return image;
+}
+function resizeImage(image, { width, height }, channels) {
+	if (width === image.width && height === image.height) return;
+	const newImage = createImage({}, {
+		width,
+		height
+	}, channels);
+	copyImage(image, newImage, {
+		x: 0,
+		y: 0
+	}, {
+		x: 0,
+		y: 0
+	}, {
+		width: Math.min(image.width, width),
+		height: Math.min(image.height, height)
+	}, channels);
+	image.width = width;
+	image.height = height;
+	image.data = newImage.data;
+}
+function copyImage(srcImg, dstImg, srcPt, dstPt, size, channels) {
+	if (size.width === 0 || size.height === 0) return dstImg;
+	if (size.width > srcImg.width || size.height > srcImg.height || srcPt.x > srcImg.width - size.width || srcPt.y > srcImg.height - size.height) throw new RangeError("out of range source coordinates for image copy");
+	if (size.width > dstImg.width || size.height > dstImg.height || dstPt.x > dstImg.width - size.width || dstPt.y > dstImg.height - size.height) throw new RangeError("out of range destination coordinates for image copy");
+	const srcData = srcImg.data;
+	const dstData = dstImg.data;
+	if (srcData === dstData) throw new Error("srcData equals dstData, so image is already copied");
+	for (let y = 0; y < size.height; y++) {
+		const srcOffset = ((srcPt.y + y) * srcImg.width + srcPt.x) * channels;
+		const dstOffset = ((dstPt.y + y) * dstImg.width + dstPt.x) * channels;
+		for (let i = 0; i < size.width * channels; i++) dstData[dstOffset + i] = srcData[srcOffset + i];
+	}
+	return dstImg;
+}
+/**
+* An image with alpha color value
+*/
+var AlphaImage = class AlphaImage {
+	constructor(size, data) {
+		createImage(this, size, 1, data);
+	}
+	resize(size) {
+		resizeImage(this, size, 1);
+	}
+	clone() {
+		return new AlphaImage({
+			width: this.width,
+			height: this.height
+		}, new Uint8Array(this.data));
+	}
+	static copy(srcImg, dstImg, srcPt, dstPt, size) {
+		copyImage(srcImg, dstImg, srcPt, dstPt, size, 1);
+	}
+};
+/**
+* An object to store image data not premultiplied, because ImageData is not premultiplied.
+* Premultiplication is applied in JS before uploading to a texture.
+*/
+var RGBAImage = class RGBAImage {
+	constructor(size, data) {
+		createImage(this, size, 4, data);
+	}
+	resize(size) {
+		resizeImage(this, size, 4);
+	}
+	replace(data, copy) {
+		if (copy) this.data.set(data);
+		else if (data instanceof Uint8ClampedArray) this.data = new Uint8Array(data.buffer);
+		else this.data = data;
+	}
+	clone() {
+		return new RGBAImage({
+			width: this.width,
+			height: this.height
+		}, new Uint8Array(this.data));
+	}
+	static copy(srcImg, dstImg, srcPt, dstPt, size) {
+		copyImage(srcImg, dstImg, srcPt, dstPt, size, 4);
+	}
+	setPixel(row, col, value) {
+		const rLocation = (row * this.width + col) * 4;
+		this.data[rLocation + 0] = Math.round(value.r * 255 / value.a);
+		this.data[rLocation + 1] = Math.round(value.g * 255 / value.a);
+		this.data[rLocation + 2] = Math.round(value.b * 255 / value.a);
+		this.data[rLocation + 3] = Math.round(value.a * 255);
+	}
+};
+/** Returns a copy of RGBA data with premultiplied alpha. */
+function premultiplyAlpha(data) {
+	const out = new Uint8Array(data.length);
+	for (let i = 0; i < data.length; i += 4) {
+		const a = data[i + 3];
+		out[i + 0] = Math.round(data[i + 0] * a / 255);
+		out[i + 1] = Math.round(data[i + 1] * a / 255);
+		out[i + 2] = Math.round(data[i + 2] * a / 255);
+		out[i + 3] = a;
+	}
+	return out;
+}
+register("AlphaImage", AlphaImage);
+register("RGBAImage", RGBAImage);
+// src/webgl/texture.ts
+function hasDataProperty(image) {
+	return "data" in image;
+}
+/**
+* @internal
+* A `Texture` GL related object
+*/
+var Texture = class {
+	constructor(context, image, format, options) {
+		this.context = context;
+		this.format = format;
+		this.texture = context.gl.createTexture();
+		this._ownedHandle = this.texture;
+		this.update(image, options);
+	}
+	update(image, options, position) {
+		const { width, height } = image;
+		const resize = (this.size?.[0] !== width || this.size[1] !== height) && !position;
+		const { context } = this;
+		const { gl } = context;
+		this.useMipmap = Boolean(options?.useMipmap);
+		if (resize && this.size && this.format === gl.RGBA) {
+			gl.deleteTexture(this.texture);
+			this.texture = gl.createTexture();
+			this._ownedHandle = this.texture;
+			this.magFilter = void 0;
+			this.minFilter = void 0;
+			this.wrap = void 0;
+		}
+		gl.bindTexture(gl.TEXTURE_2D, this.texture);
+		context.pixelStoreUnpackFlipY.set(false);
+		context.pixelStoreUnpack.set(1);
+		const wantPremultiply = this.format === gl.RGBA && options?.premultiply !== false;
+		if (resize) {
+			this.size = [width, height];
+			if (this.format === gl.RGBA && width > 0 && height > 0) {
+				const mipLevels = this.useMipmap ? Math.floor(Math.log2(Math.max(width, height))) + 1 : 1;
+				gl.texStorage2D(gl.TEXTURE_2D, mipLevels, gl.RGBA8, width, height);
+				if (hasDataProperty(image)) {
+					context.pixelStoreUnpackPremultiplyAlpha.set(false);
+					let { data } = image;
+					if (wantPremultiply && data) data = premultiplyAlpha(data);
+					if (data) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, data);
+				} else {
+					context.pixelStoreUnpackPremultiplyAlpha.set(wantPremultiply);
+					gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, image);
+				}
+			} else if (hasDataProperty(image)) {
+				context.pixelStoreUnpackPremultiplyAlpha.set(false);
+				this._uploadRawData(image, wantPremultiply, width, height, gl);
+			} else {
+				context.pixelStoreUnpackPremultiplyAlpha.set(wantPremultiply);
+				this._uploadDomImage(image, gl);
+			}
+		} else {
+			const { x, y } = position || {
+				x: 0,
+				y: 0
+			};
+			if (hasDataProperty(image)) {
+				context.pixelStoreUnpackPremultiplyAlpha.set(false);
+				this._updateRawData(image, wantPremultiply, x, y, width, height, gl);
+			} else {
+				context.pixelStoreUnpackPremultiplyAlpha.set(wantPremultiply);
+				this._updateDomImage(image, x, y, gl);
+			}
+		}
+		if (this.useMipmap && !(hasDataProperty(image) && image.data === null)) gl.generateMipmap(gl.TEXTURE_2D);
+		context.pixelStoreUnpackFlipY.setDefault();
+		context.pixelStoreUnpack.setDefault();
+		context.pixelStoreUnpackPremultiplyAlpha.setDefault();
+	}
+	_uploadDomImage(image, gl) {
+		gl.texImage2D(gl.TEXTURE_2D, 0, this.format, this.format, gl.UNSIGNED_BYTE, image);
+	}
+	_uploadRawData(image, wantPremultiply, width, height, gl) {
+		let { data } = image;
+		if (wantPremultiply && data) data = premultiplyAlpha(data);
+		gl.texImage2D(gl.TEXTURE_2D, 0, this.format, width, height, 0, this.format, gl.UNSIGNED_BYTE, data);
+	}
+	_updateDomImage(image, x, y, gl) {
+		gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, gl.RGBA, gl.UNSIGNED_BYTE, image);
+	}
+	_updateRawData(image, wantPremultiply, x, y, width, height, gl) {
+		let { data } = image;
+		if (wantPremultiply && data) data = premultiplyAlpha(data);
+		gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, width, height, gl.RGBA, gl.UNSIGNED_BYTE, data);
+	}
+	bind(magFilter, wrap, minFilter) {
+		const { context } = this;
+		const { gl } = context;
+		if (this.texture !== this._ownedHandle) this.texture = this._ownedHandle;
+		gl.bindTexture(gl.TEXTURE_2D, this.texture);
+		if ((minFilter === gl.LINEAR_MIPMAP_NEAREST || minFilter === gl.LINEAR_MIPMAP_LINEAR) && !this.useMipmap) minFilter = gl.LINEAR;
+		const effectiveMinFilter = minFilter || magFilter;
+		if (magFilter !== this.magFilter) {
+			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, magFilter);
+			this.magFilter = magFilter;
+		}
+		if (effectiveMinFilter !== this.minFilter) {
+			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, effectiveMinFilter);
+			this.minFilter = effectiveMinFilter;
+		}
+		if (wrap !== this.wrap) {
+			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap);
+			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
+			this.wrap = wrap;
+		}
+	}
+	/**
+	* Builds the mip chain after the texture was drawn into as a framebuffer attachment.
+	* An allocation without pixels (`data: null`) gets no chain from `update`, so a render target is built once, here, after the draw.
+	*/
+	generateMipmap() {
+		if (!this.useMipmap) return;
+		const { gl } = this.context;
+		gl.bindTexture(gl.TEXTURE_2D, this.texture);
+		gl.generateMipmap(gl.TEXTURE_2D);
+	}
+	destroy() {
+		const { gl } = this.context;
+		gl.deleteTexture(this.texture);
+		this.texture = null;
+		this._ownedHandle = null;
+	}
+};
+// src/data/dem_data.ts
+/**
+* DEMData is a data structure for decoding, backfilling, and storing elevation data for processing in the hillshade shaders
+* data can be populated either from a png raw image tile or from serialized data sent back from a worker. When data is initially
+* loaded from a image tile, we decode the pixel values using the appropriate decoding formula, but we store the
+* elevation data as an Int32 value. we add 65536 (2^16) to eliminate negative values and enable the use of
+* integer overflow when creating the texture used in the hillshadePrepare step.
+*
+* DEMData also handles the backfilling of data from a tile's neighboring tiles. This is necessary because we use a pixel's 8
+* surrounding pixel values to compute the slope at that pixel, and we cannot accurately calculate the slope at pixels on a
+* tile's edge without backfilling from neighboring tiles.
+*/
+var DEMData = class DEMData {
+	static {
+		this.byteViewCache = /* @__PURE__ */ new WeakMap();
+	}
+	/**
+	* Constructs a `DEMData` object
+	* @param uid - the tile's unique id
+	* @param data - RGBAImage data has uniform 2px padding on all sides: square tile edge size defines stride
+	// and dim is calculated as stride - 4.
+	* @param encoding - the encoding type of the data
+	* @param redFactor - the red channel factor used to unpack the data, used for `custom` encoding only
+	* @param greenFactor - the green channel factor used to unpack the data, used for `custom` encoding only
+	* @param blueFactor - the blue channel factor used to unpack the data, used for `custom` encoding only
+	* @param baseShift - the base shift used to unpack the data, used for `custom` encoding only
+	*/
+	constructor(uid, data, encoding, redFactor = 1, greenFactor = 1, blueFactor = 1, baseShift = 0) {
+		this.uid = uid;
+		if (data.height !== data.width) throw new RangeError("DEM tiles must be square");
+		if (encoding && ![
+			"mapbox",
+			"terrarium",
+			"custom"
+		].includes(encoding)) {
+			warnOnce(`"${encoding}" is not a valid encoding type. Valid types include "mapbox", "terrarium" and "custom".`);
+			return;
+		}
+		this.stride = data.height;
+		const dim = this.dim = data.height - 4;
+		this.data = new Uint32Array(data.data.buffer);
+		DEMData.byteViewCache.set(this, new Uint8Array(this.data.buffer));
+		switch (encoding) {
+			case "terrarium":
+				this.redFactor = 256;
+				this.greenFactor = 1;
+				this.blueFactor = 1 / 256;
+				this.baseShift = 32768;
+				break;
+			case "custom":
+				this.redFactor = redFactor;
+				this.greenFactor = greenFactor;
+				this.blueFactor = blueFactor;
+				this.baseShift = baseShift;
+				break;
+			default:
+				this.redFactor = 6553.6;
+				this.greenFactor = 25.6;
+				this.blueFactor = .1;
+				this.baseShift = 1e4;
+		}
+		for (let y = -2; y < dim + 2; y++) {
+			const offset = this._idx(0, Math.max(0, Math.min(dim - 1, y)));
+			if (y < 0 || y >= dim) this.data.copyWithin(this._idx(0, y), offset, offset + dim);
+			this.data.fill(this.data[offset], this._idx(-2, y), this._idx(0, y));
+			this.data.fill(this.data[offset + dim - 1], this._idx(dim, y), this._idx(dim + 1, y) + 1);
+		}
+		const pixels = this._getByteView();
+		this.min = Number.MAX_SAFE_INTEGER;
+		this.max = Number.MIN_SAFE_INTEGER;
+		for (let x = 0; x < dim; x++) for (let y = 0; y < dim; y++) {
+			const index = this._idx(x, y) * 4;
+			const ele = this._unpackAtIndex(pixels, index);
+			if (ele > this.max) this.max = ele;
+			if (ele < this.min) this.min = ele;
+		}
+	}
+	get(x, y) {
+		const pixels = this._getByteView();
+		const index = this._idx(x, y) * 4;
+		return this._unpackAtIndex(pixels, index);
+	}
+	/** `sampleBilinear`, with a point past the border read at the border, as the DEM texture clamps one. */
+	sampleBilinearClamped(x, y) {
+		const last = this.dim - .001;
+		return this.sampleBilinear(Math.max(-1, Math.min(last, x)), Math.max(-1, Math.min(last, y)));
+	}
+	sampleBilinear(x, y) {
+		const cx = Math.floor(x);
+		const cy = Math.floor(y);
+		if (cx < -1 || cx >= this.dim || cy < -1 || cy >= this.dim) throw new RangeError(`Out of range source coordinates for DEM data. x: ${x}, y: ${y}, dim: ${this.dim}`);
+		const pixels = this._getByteView();
+		const index = ((cy + 2) * this.stride + cx + 2) * 4;
+		const strideByteWidth = this.stride * 4;
+		const tx = x - cx;
+		const ty = y - cy;
+		const z00 = this._unpackAtIndex(pixels, index);
+		const z10 = this._unpackAtIndex(pixels, index + 4);
+		const z01 = this._unpackAtIndex(pixels, index + strideByteWidth);
+		const z11 = this._unpackAtIndex(pixels, index + strideByteWidth + 4);
+		return z00 * (1 - tx) * (1 - ty) + z10 * tx * (1 - ty) + z01 * (1 - tx) * ty + z11 * tx * ty;
+	}
+	getUnpackVector() {
+		return [
+			this.redFactor,
+			this.greenFactor,
+			this.blueFactor,
+			this.baseShift
+		];
+	}
+	_idx(x, y) {
+		if (x < -2 || x >= this.dim + 2 || y < -2 || y >= this.dim + 2) throw new RangeError(`Out of range source coordinates for DEM data. x: ${x}, y: ${y}, dim: ${this.dim}`);
+		return (y + 2) * this.stride + (x + 2);
+	}
+	unpack(r, g, b) {
+		return r * this.redFactor + g * this.greenFactor + b * this.blueFactor - this.baseShift;
+	}
+	pack(v) {
+		return packDEMData(v, this.getUnpackVector());
+	}
+	getPixels() {
+		return new RGBAImage({
+			width: this.stride,
+			height: this.stride
+		}, this._getByteView());
+	}
+	backfillBorder(borderTile, dx, dy) {
+		if (this.dim !== borderTile.dim) throw new Error("dem dimension mismatch");
+		let xMin = dx * this.dim, xMax = dx * this.dim + this.dim, yMin = dy * this.dim, yMax = dy * this.dim + this.dim;
+		switch (dx) {
+			case -1:
+				xMin = xMax - 2;
+				break;
+			case 1: xMax = xMin + 2;
+		}
+		switch (dy) {
+			case -1:
+				yMin = yMax - 2;
+				break;
+			case 1: yMax = yMin + 2;
+		}
+		const ox = -dx * this.dim;
+		const oy = -dy * this.dim;
+		for (let y = yMin; y < yMax; y++) for (let x = xMin; x < xMax; x++) this.data[this._idx(x, y)] = borderTile.data[this._idx(x + ox, y + oy)];
+	}
+	_getByteView() {
+		let byteView = DEMData.byteViewCache.get(this);
+		if (byteView?.buffer !== this.data.buffer) {
+			byteView = new Uint8Array(this.data.buffer);
+			DEMData.byteViewCache.set(this, byteView);
+		}
+		return byteView;
+	}
+	_unpackAtIndex(pixels, index) {
+		return this.unpack(pixels[index], pixels[index + 1], pixels[index + 2]);
+	}
+};
+/**
+* Packs an elevation into the RGB channels that {@link DEMData.unpack} decodes with the given
+* unpack vector `[redFactor, greenFactor, blueFactor, baseShift]`.
+*
+* A channel whose factor is 0 contributes nothing to the decoded elevation, so it packs to 0 and
+* takes no part in the scale the other channels are quantized by. When all three factors are 0
+* every color decodes to `-baseShift`, and the packed color is black.
+*/
+function packDEMData(v, unpackVector) {
+	const redFactor = unpackVector[0];
+	const greenFactor = unpackVector[1];
+	const blueFactor = unpackVector[2];
+	const baseShift = unpackVector[3];
+	const factors = [
+		redFactor,
+		greenFactor,
+		blueFactor
+	].filter((factor) => factor !== 0);
+	if (factors.length === 0) return {
+		r: 0,
+		g: 0,
+		b: 0
+	};
+	const minScale = Math.min(...factors);
+	const vScaled = Math.round((v + baseShift) / minScale);
+	const packChannel = (factor) => factor === 0 ? 0 : Math.floor(vScaled * minScale / factor) % 256;
+	return {
+		r: packChannel(redFactor),
+		g: packChannel(greenFactor),
+		b: packChannel(blueFactor)
+	};
+}
+register("DEMData", DEMData);
+// src/style/style_layer/color_relief_style_layer.ts
+const isColorReliefStyleLayer = (layer) => layer.type === "color-relief";
+var ColorReliefStyleLayer = class extends StyleLayer {
+	constructor(layer, globalState) {
+		super(layer, color_relief_style_layer_properties_g_default, globalState);
+	}
+	/**
+	* Create the color ramp, enforcing a maximum length for the vectors. This modifies the internal color ramp,
+	* so that the remapping is only performed once.
+	*
+	* @param maxLength - the maximum number of stops in the color ramp
+	*
+	* @return a `ColorRamp` object with no more than `maxLength` stops.
+	*
+	*/
+	_createColorRamp(maxLength) {
+		const colorRamp = {
+			elevationStops: [],
+			colorStops: []
+		};
+		const expression = this._transitionablePaint._values["color-relief-color"].value.expression;
+		if (expression instanceof ZoomConstantExpression && expression._styleExpression.expression instanceof Interpolate) {
+			this.colorRampExpression = expression;
+			const interpolater = expression._styleExpression.expression;
+			colorRamp.elevationStops = interpolater.labels;
+			colorRamp.colorStops = [];
+			for (const label of colorRamp.elevationStops) colorRamp.colorStops.push(interpolater.evaluate({ globals: { elevation: label } }));
+		}
+		if (colorRamp.elevationStops.length < 1) {
+			colorRamp.elevationStops = [0];
+			colorRamp.colorStops = [Color.transparent];
+		}
+		if (colorRamp.elevationStops.length < 2) {
+			colorRamp.elevationStops.push(colorRamp.elevationStops[0] + 1);
+			colorRamp.colorStops.push(colorRamp.colorStops[0]);
+		}
+		if (colorRamp.elevationStops.length <= maxLength) return colorRamp;
+		const remappedColorRamp = {
+			elevationStops: [],
+			colorStops: []
+		};
+		const remapStepSize = (colorRamp.elevationStops.length - 1) / (maxLength - 1);
+		for (let i = 0; i < colorRamp.elevationStops.length - .5; i += remapStepSize) {
+			remappedColorRamp.elevationStops.push(colorRamp.elevationStops[Math.round(i)]);
+			remappedColorRamp.colorStops.push(colorRamp.colorStops[Math.round(i)]);
+		}
+		warnOnce(`Too many colors in specification of ${this.id} color-relief layer, may not render properly. Max possible colors: ${maxLength}, provided: ${colorRamp.elevationStops.length}`);
+		return remappedColorRamp;
+	}
+	_colorRampChanged() {
+		return this.colorRampExpression != this._transitionablePaint._values["color-relief-color"].value.expression;
+	}
+	getColorRampTextures(context, maxLength, unpackVector) {
+		if (this.colorRampTextures && !this._colorRampChanged()) return this.colorRampTextures;
+		const colorRamp = this._createColorRamp(maxLength);
+		const colorImage = new RGBAImage({
+			width: colorRamp.colorStops.length,
+			height: 1
+		});
+		const elevationImage = new RGBAImage({
+			width: colorRamp.colorStops.length,
+			height: 1
+		});
+		for (let i = 0; i < colorRamp.elevationStops.length; i++) {
+			const elevationPacked = packDEMData(colorRamp.elevationStops[i], unpackVector);
+			elevationImage.setPixel(0, i, new Color(elevationPacked.r / 255, elevationPacked.g / 255, elevationPacked.b / 255, 1));
+			colorImage.setPixel(0, i, colorRamp.colorStops[i]);
+		}
+		this.colorRampTextures = {
+			elevationTexture: new Texture(context, elevationImage, context.gl.RGBA),
+			colorTexture: new Texture(context, colorImage, context.gl.RGBA)
+		};
+		return this.colorRampTextures;
+	}
+	hasOffscreenPass() {
+		return !this.isHidden() && !!this.colorRampTextures;
+	}
+};
+// src/style/style_layer/background_style_layer_properties.g.ts
+let paint$6;
+const getPaint$6 = () => paint$6 = paint$6 || new Properties({
+	"background-color": new DataConstantProperty(latest["paint_background"]["background-color"], "background-color"),
+	"background-pattern": new CrossFadedProperty(latest["paint_background"]["background-pattern"], "background-pattern"),
+	"background-opacity": new DataConstantProperty(latest["paint_background"]["background-opacity"], "background-opacity")
+});
+var background_style_layer_properties_g_default = { get paint() {
+	return getPaint$6();
+} };
+// src/style/style_layer/background_style_layer.ts
+const isBackgroundStyleLayer = (layer) => layer.type === "background";
+var BackgroundStyleLayer = class extends StyleLayer {
+	constructor(layer, globalState) {
+		super(layer, background_style_layer_properties_g_default, globalState);
+	}
+};
+// src/style/style_layer/custom_style_layer.ts
+function validateCustomStyleLayer(layerObject) {
+	const errors = [];
+	const id = layerObject.id;
+	if (id === void 0) errors.push(new ValidationError(`layers.${id}`, null, "missing required property \"id\""));
+	if (layerObject.render === void 0) errors.push(new ValidationError(`layers.${id}`, null, "missing required method \"render\""));
+	if (layerObject.renderingMode && layerObject.renderingMode !== "2d" && layerObject.renderingMode !== "3d") errors.push(new ValidationError(`layers.${id}`, null, "property \"renderingMode\" must be either \"2d\" or \"3d\""));
+	return errors;
+}
+const isCustomStyleLayer = (layer) => layer.type === "custom";
+var CustomStyleLayer = class extends StyleLayer {
+	constructor(implementation, globalState) {
+		super(implementation, {}, globalState);
+		this.onAdd = (map) => {
+			if (this.implementation.onAdd) this.implementation.onAdd(map, map.painter.context.gl);
+		};
+		this.onRemove = (map) => {
+			if (this.implementation.onRemove) this.implementation.onRemove(map, map.painter.context.gl);
+		};
+		this.implementation = implementation;
+	}
+	is3D() {
+		return this.implementation.renderingMode === "3d";
+	}
+	hasOffscreenPass() {
+		return this.implementation.prerender !== void 0;
+	}
+	recalculate() {}
+	updateTransitions() {}
+	hasTransition() {
+		return false;
+	}
+	serialize() {
+		throw new Error("Custom layers cannot be serialized");
 	}
 };
 // src/util/struct_array.ts
@@ -18666,15 +19215,26 @@ var CircleBucket = class {
 				patterns: {},
 				sortKey
 			};
+			if (!sortFeaturesByKey) {
+				this.addBucketFeature(bucketFeature, feature, options, canonical, granularity);
+				continue;
+			}
 			bucketFeatures.push(bucketFeature);
 		}
-		if (sortFeaturesByKey) bucketFeatures.sort((a, b) => a.sortKey - b.sortKey);
-		for (const bucketFeature of bucketFeatures) {
-			const { geometry, index, sourceLayerIndex } = bucketFeature;
-			const feature = features[index].feature;
-			this.addFeature(bucketFeature, geometry, index, canonical, granularity);
-			options.featureIndex.insert(feature, geometry, index, sourceLayerIndex, this.index);
-		}
+		if (!sortFeaturesByKey) return;
+		bucketFeatures.sort((a, b) => a.sortKey - b.sortKey);
+		for (const bucketFeature of bucketFeatures) this.addBucketFeature(bucketFeature, features[bucketFeature.index].feature, options, canonical, granularity);
+	}
+	/**
+	* Adds a feature to the bucket and to the feature index.
+	*
+	* Without a sort key, {@link populate} calls it as soon as a feature is read, so that its geometry can be
+	* garbage collected without waiting for the rest of the layer.
+	*/
+	addBucketFeature(bucketFeature, feature, options, canonical, granularity) {
+		const { geometry, index, sourceLayerIndex } = bucketFeature;
+		this.addFeature(bucketFeature, geometry, index, canonical, granularity);
+		options.featureIndex.insert(feature, geometry, index, sourceLayerIndex, this.index);
 	}
 	update(states, vtLayer, imagePositions) {
 		if (!this.stateDependentLayers.length) return;
@@ -22061,8 +22621,9 @@ function rayParameter(origin, direction, point) {
 /** @internal The {@link CameraMath} of the vertical perspective projection, which draws the planet as a sphere. */
 var VerticalPerspectiveCameraMath = class {
 	getProjectionData(projectedCamera, params) {
-		const { overscaledTileID, applyGlobeMatrix } = params;
+		const { overscaledTileID, applyGlobeMatrix, applyTerrainMatrix } = params;
 		const projectionData = getPlanetRelativeProjectionData(projectedCamera, overscaledTileID, applyGlobeMatrix);
+		if (overscaledTileID?.terrainRttPosMatrix32f && applyTerrainMatrix) projectionData.fallbackMatrix = overscaledTileID.terrainRttPosMatrix32f;
 		if (!(applyGlobeMatrix && overscaledTileID != null && projectedCamera.zoom >= MIN_TILE_RELATIVE_ZOOM)) return projectionData;
 		const tileRelative = getTileRelativeMatrix(projectedCamera, overscaledTileID.canonical);
 		projectionData.mainMatrix = tileRelative.matrix;
@@ -22551,8 +23112,8 @@ function projectQueryGeometry(queryGeometry, projectedCamera, unwrappedTileID, g
 // src/style/style_layer/circle_style_layer_properties.g.ts
 let layout$9;
 const getLayout$4 = () => layout$9 = layout$9 || new Properties({ "circle-sort-key": new DataDrivenProperty(latest["layout_circle"]["circle-sort-key"], "circle-sort-key") });
-let paint$8;
-const getPaint$8 = () => paint$8 = paint$8 || new Properties({
+let paint$5;
+const getPaint$5 = () => paint$5 = paint$5 || new Properties({
 	"circle-radius": new DataDrivenProperty(latest["paint_circle"]["circle-radius"], "circle-radius"),
 	"circle-color": new DataDrivenProperty(latest["paint_circle"]["circle-color"], "circle-color"),
 	"circle-blur": new DataDrivenProperty(latest["paint_circle"]["circle-blur"], "circle-blur"),
@@ -22567,7 +23128,7 @@ const getPaint$8 = () => paint$8 = paint$8 || new Properties({
 });
 var circle_style_layer_properties_g_default = {
 	get paint() {
-		return getPaint$8();
+		return getPaint$5();
 	},
 	get layout() {
 		return getLayout$4();
@@ -22612,662 +23173,6 @@ var CircleStyleLayer = class extends StyleLayer {
 			pitchAlignment,
 			pitchScale
 		}, geometry);
-	}
-};
-// src/data/bucket/heatmap_bucket.ts
-var HeatmapBucket = class extends CircleBucket {};
-register("HeatmapBucket", HeatmapBucket, { omit: ["layers"] });
-// src/style/style_layer/heatmap_style_layer_properties.g.ts
-let paint$7;
-const getPaint$7 = () => paint$7 = paint$7 || new Properties({
-	"heatmap-radius": new DataDrivenProperty(latest["paint_heatmap"]["heatmap-radius"], "heatmap-radius"),
-	"heatmap-weight": new DataDrivenProperty(latest["paint_heatmap"]["heatmap-weight"], "heatmap-weight"),
-	"heatmap-intensity": new DataConstantProperty(latest["paint_heatmap"]["heatmap-intensity"], "heatmap-intensity"),
-	"heatmap-color": new ColorRampProperty(latest["paint_heatmap"]["heatmap-color"], "heatmap-color"),
-	"heatmap-opacity": new DataConstantProperty(latest["paint_heatmap"]["heatmap-opacity"], "heatmap-opacity")
-});
-var heatmap_style_layer_properties_g_default = { get paint() {
-	return getPaint$7();
-} };
-// src/util/image.ts
-function createImage(image, { width, height }, channels, data) {
-	if (!data) data = new Uint8Array(width * height * channels);
-	else if (data instanceof Uint8ClampedArray) data = new Uint8Array(data.buffer);
-	else if (data.length !== width * height * channels) throw new RangeError(`mismatched image size. expected: ${data.length} but got: ${width * height * channels}`);
-	image.width = width;
-	image.height = height;
-	image.data = data;
-	return image;
-}
-function resizeImage(image, { width, height }, channels) {
-	if (width === image.width && height === image.height) return;
-	const newImage = createImage({}, {
-		width,
-		height
-	}, channels);
-	copyImage(image, newImage, {
-		x: 0,
-		y: 0
-	}, {
-		x: 0,
-		y: 0
-	}, {
-		width: Math.min(image.width, width),
-		height: Math.min(image.height, height)
-	}, channels);
-	image.width = width;
-	image.height = height;
-	image.data = newImage.data;
-}
-function copyImage(srcImg, dstImg, srcPt, dstPt, size, channels) {
-	if (size.width === 0 || size.height === 0) return dstImg;
-	if (size.width > srcImg.width || size.height > srcImg.height || srcPt.x > srcImg.width - size.width || srcPt.y > srcImg.height - size.height) throw new RangeError("out of range source coordinates for image copy");
-	if (size.width > dstImg.width || size.height > dstImg.height || dstPt.x > dstImg.width - size.width || dstPt.y > dstImg.height - size.height) throw new RangeError("out of range destination coordinates for image copy");
-	const srcData = srcImg.data;
-	const dstData = dstImg.data;
-	if (srcData === dstData) throw new Error("srcData equals dstData, so image is already copied");
-	for (let y = 0; y < size.height; y++) {
-		const srcOffset = ((srcPt.y + y) * srcImg.width + srcPt.x) * channels;
-		const dstOffset = ((dstPt.y + y) * dstImg.width + dstPt.x) * channels;
-		for (let i = 0; i < size.width * channels; i++) dstData[dstOffset + i] = srcData[srcOffset + i];
-	}
-	return dstImg;
-}
-/**
-* An image with alpha color value
-*/
-var AlphaImage = class AlphaImage {
-	constructor(size, data) {
-		createImage(this, size, 1, data);
-	}
-	resize(size) {
-		resizeImage(this, size, 1);
-	}
-	clone() {
-		return new AlphaImage({
-			width: this.width,
-			height: this.height
-		}, new Uint8Array(this.data));
-	}
-	static copy(srcImg, dstImg, srcPt, dstPt, size) {
-		copyImage(srcImg, dstImg, srcPt, dstPt, size, 1);
-	}
-};
-/**
-* An object to store image data not premultiplied, because ImageData is not premultiplied.
-* Premultiplication is applied in JS before uploading to a texture.
-*/
-var RGBAImage = class RGBAImage {
-	constructor(size, data) {
-		createImage(this, size, 4, data);
-	}
-	resize(size) {
-		resizeImage(this, size, 4);
-	}
-	replace(data, copy) {
-		if (copy) this.data.set(data);
-		else if (data instanceof Uint8ClampedArray) this.data = new Uint8Array(data.buffer);
-		else this.data = data;
-	}
-	clone() {
-		return new RGBAImage({
-			width: this.width,
-			height: this.height
-		}, new Uint8Array(this.data));
-	}
-	static copy(srcImg, dstImg, srcPt, dstPt, size) {
-		copyImage(srcImg, dstImg, srcPt, dstPt, size, 4);
-	}
-	setPixel(row, col, value) {
-		const rLocation = (row * this.width + col) * 4;
-		this.data[rLocation + 0] = Math.round(value.r * 255 / value.a);
-		this.data[rLocation + 1] = Math.round(value.g * 255 / value.a);
-		this.data[rLocation + 2] = Math.round(value.b * 255 / value.a);
-		this.data[rLocation + 3] = Math.round(value.a * 255);
-	}
-};
-/** Returns a copy of RGBA data with premultiplied alpha. */
-function premultiplyAlpha(data) {
-	const out = new Uint8Array(data.length);
-	for (let i = 0; i < data.length; i += 4) {
-		const a = data[i + 3];
-		out[i + 0] = Math.round(data[i + 0] * a / 255);
-		out[i + 1] = Math.round(data[i + 1] * a / 255);
-		out[i + 2] = Math.round(data[i + 2] * a / 255);
-		out[i + 3] = a;
-	}
-	return out;
-}
-register("AlphaImage", AlphaImage);
-register("RGBAImage", RGBAImage);
-// src/util/color_ramp.ts
-/**
-* Given an expression that should evaluate to a color ramp,
-* return a RGBA image representing that ramp expression.
-*/
-function renderColorRamp(params) {
-	const evaluationGlobals = {};
-	const width = params.resolution || 256;
-	const height = params.clips ? params.clips.length : 1;
-	const image = params.image || new RGBAImage({
-		width,
-		height
-	});
-	if (!isPowerOfTwo(width)) throw new Error(`width is not a power of 2 - ${width}`);
-	const renderPixel = (stride, index, progress) => {
-		evaluationGlobals[params.evaluationKey] = progress;
-		const pxColor = params.expression.evaluate(evaluationGlobals);
-		image.setPixel(stride / 4 / width, index / 4, pxColor);
-	};
-	if (!params.clips) for (let i = 0, j = 0; i < width; i++, j += 4) {
-		const progress = i / (width - 1);
-		renderPixel(0, j, progress);
-	}
-	else for (let clip = 0, stride = 0; clip < height; ++clip, stride += width * 4) for (let i = 0, j = 0; i < width; i++, j += 4) {
-		const progress = i / (width - 1);
-		const { start, end } = params.clips[clip];
-		const evaluationProgress = start * (1 - progress) + end * progress;
-		renderPixel(stride, j, evaluationProgress);
-	}
-	return image;
-}
-// src/style/style_layer/heatmap_style_layer.ts
-const HEATMAP_FULL_RENDER_FBO_KEY = "big-fb";
-const isHeatmapStyleLayer = (layer) => layer.type === "heatmap";
-/**
-* A style layer that defines a heatmap
-*/
-var HeatmapStyleLayer = class extends StyleLayer {
-	createBucket(options) {
-		return new HeatmapBucket(options);
-	}
-	constructor(layer, globalState) {
-		super(layer, heatmap_style_layer_properties_g_default, globalState);
-		this.heatmapFbos = /* @__PURE__ */ new Map();
-		this._updateColorRamp();
-	}
-	_handleSpecialPaintPropertyUpdate(name) {
-		if (name === "heatmap-color") this._updateColorRamp();
-	}
-	_updateColorRamp() {
-		const expression = this._transitionablePaint._values["heatmap-color"].value.expression;
-		this.colorRamp = renderColorRamp({
-			expression,
-			evaluationKey: "heatmapDensity",
-			image: this.colorRamp
-		});
-		this.colorRampTexture = null;
-	}
-	resize() {
-		if (this.heatmapFbos.has("big-fb")) this.heatmapFbos.delete(HEATMAP_FULL_RENDER_FBO_KEY);
-	}
-	queryRadius(bucket) {
-		return getMaximumPaintValue("heatmap-radius", this, bucket);
-	}
-	queryIntersectsFeature({ queryGeometry, feature, featureState, geometry, projectedCamera, pixelsToTileUnits, unwrappedTileID, getElevation }) {
-		return circleIntersection({
-			queryGeometry,
-			size: this.paint.get("heatmap-radius").evaluate(feature, featureState) * pixelsToTileUnits,
-			projectedCamera,
-			unwrappedTileID,
-			getElevation
-		}, geometry);
-	}
-	hasOffscreenPass() {
-		return this.paint.get("heatmap-opacity") !== 0 && !this.isHidden();
-	}
-};
-// src/style/style_layer/hillshade_style_layer_properties.g.ts
-let paint$6;
-const getPaint$6 = () => paint$6 = paint$6 || new Properties({
-	"hillshade-illumination-direction": new DataConstantProperty(latest["paint_hillshade"]["hillshade-illumination-direction"], "hillshade-illumination-direction"),
-	"hillshade-illumination-altitude": new DataConstantProperty(latest["paint_hillshade"]["hillshade-illumination-altitude"], "hillshade-illumination-altitude"),
-	"hillshade-illumination-anchor": new DataConstantProperty(latest["paint_hillshade"]["hillshade-illumination-anchor"], "hillshade-illumination-anchor"),
-	"hillshade-exaggeration": new DataConstantProperty(latest["paint_hillshade"]["hillshade-exaggeration"], "hillshade-exaggeration"),
-	"hillshade-shadow-color": new DataConstantProperty(latest["paint_hillshade"]["hillshade-shadow-color"], "hillshade-shadow-color"),
-	"hillshade-highlight-color": new DataConstantProperty(latest["paint_hillshade"]["hillshade-highlight-color"], "hillshade-highlight-color"),
-	"hillshade-accent-color": new DataConstantProperty(latest["paint_hillshade"]["hillshade-accent-color"], "hillshade-accent-color"),
-	"hillshade-method": new DataConstantProperty(latest["paint_hillshade"]["hillshade-method"], "hillshade-method"),
-	"resampling": new DataConstantProperty(latest["paint_hillshade"]["resampling"], "resampling")
-});
-var hillshade_style_layer_properties_g_default = { get paint() {
-	return getPaint$6();
-} };
-// src/style/style_layer/hillshade_style_layer.ts
-const isHillshadeStyleLayer = (layer) => layer.type === "hillshade";
-var HillshadeStyleLayer = class extends StyleLayer {
-	constructor(layer, globalState) {
-		super(layer, hillshade_style_layer_properties_g_default, globalState);
-		this.recalculate({
-			zoom: 0,
-			zoomHistory: {}
-		}, void 0);
-	}
-	getIlluminationProperties() {
-		let direction = this.paint.get("hillshade-illumination-direction").values;
-		let altitude = this.paint.get("hillshade-illumination-altitude").values;
-		let highlightColor = this.paint.get("hillshade-highlight-color").values;
-		let shadowColor = this.paint.get("hillshade-shadow-color").values;
-		const numIlluminationSources = Math.max(direction.length, altitude.length, highlightColor.length, shadowColor.length);
-		direction = direction.concat(Array(numIlluminationSources - direction.length).fill(direction.at(-1)));
-		altitude = altitude.concat(Array(numIlluminationSources - altitude.length).fill(altitude.at(-1)));
-		highlightColor = highlightColor.concat(Array(numIlluminationSources - highlightColor.length).fill(highlightColor.at(-1)));
-		shadowColor = shadowColor.concat(Array(numIlluminationSources - shadowColor.length).fill(shadowColor.at(-1)));
-		const altitudeRadians = altitude.map(degreesToRadians);
-		return {
-			directionRadians: direction.map(degreesToRadians),
-			altitudeRadians,
-			shadowColor,
-			highlightColor
-		};
-	}
-	hasOffscreenPass() {
-		return this.paint.get("hillshade-exaggeration") !== 0 && !this.isHidden();
-	}
-};
-// src/style/style_layer/color_relief_style_layer_properties.g.ts
-let paint$5;
-const getPaint$5 = () => paint$5 = paint$5 || new Properties({
-	"color-relief-opacity": new DataConstantProperty(latest["paint_color-relief"]["color-relief-opacity"], "color-relief-opacity"),
-	"color-relief-color": new ColorRampProperty(latest["paint_color-relief"]["color-relief-color"], "color-relief-color"),
-	"resampling": new DataConstantProperty(latest["paint_color-relief"]["resampling"], "resampling")
-});
-var color_relief_style_layer_properties_g_default = { get paint() {
-	return getPaint$5();
-} };
-// src/webgl/texture.ts
-function hasDataProperty(image) {
-	return "data" in image;
-}
-/**
-* @internal
-* A `Texture` GL related object
-*/
-var Texture = class {
-	constructor(context, image, format, options) {
-		this.context = context;
-		this.format = format;
-		this.texture = context.gl.createTexture();
-		this._ownedHandle = this.texture;
-		this.update(image, options);
-	}
-	update(image, options, position) {
-		const { width, height } = image;
-		const resize = (this.size?.[0] !== width || this.size[1] !== height) && !position;
-		const { context } = this;
-		const { gl } = context;
-		this.useMipmap = Boolean(options?.useMipmap);
-		if (resize && this.size && this.format === gl.RGBA) {
-			gl.deleteTexture(this.texture);
-			this.texture = gl.createTexture();
-			this._ownedHandle = this.texture;
-			this.magFilter = void 0;
-			this.minFilter = void 0;
-			this.wrap = void 0;
-		}
-		gl.bindTexture(gl.TEXTURE_2D, this.texture);
-		context.pixelStoreUnpackFlipY.set(false);
-		context.pixelStoreUnpack.set(1);
-		const wantPremultiply = this.format === gl.RGBA && options?.premultiply !== false;
-		if (resize) {
-			this.size = [width, height];
-			if (this.format === gl.RGBA && width > 0 && height > 0) {
-				const mipLevels = this.useMipmap ? Math.floor(Math.log2(Math.max(width, height))) + 1 : 1;
-				gl.texStorage2D(gl.TEXTURE_2D, mipLevels, gl.RGBA8, width, height);
-				if (hasDataProperty(image)) {
-					context.pixelStoreUnpackPremultiplyAlpha.set(false);
-					let { data } = image;
-					if (wantPremultiply && data) data = premultiplyAlpha(data);
-					if (data) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, data);
-				} else {
-					context.pixelStoreUnpackPremultiplyAlpha.set(wantPremultiply);
-					gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, image);
-				}
-			} else if (hasDataProperty(image)) {
-				context.pixelStoreUnpackPremultiplyAlpha.set(false);
-				this._uploadRawData(image, wantPremultiply, width, height, gl);
-			} else {
-				context.pixelStoreUnpackPremultiplyAlpha.set(wantPremultiply);
-				this._uploadDomImage(image, gl);
-			}
-		} else {
-			const { x, y } = position || {
-				x: 0,
-				y: 0
-			};
-			if (hasDataProperty(image)) {
-				context.pixelStoreUnpackPremultiplyAlpha.set(false);
-				this._updateRawData(image, wantPremultiply, x, y, width, height, gl);
-			} else {
-				context.pixelStoreUnpackPremultiplyAlpha.set(wantPremultiply);
-				this._updateDomImage(image, x, y, gl);
-			}
-		}
-		if (this.useMipmap && !(hasDataProperty(image) && image.data === null)) gl.generateMipmap(gl.TEXTURE_2D);
-		context.pixelStoreUnpackFlipY.setDefault();
-		context.pixelStoreUnpack.setDefault();
-		context.pixelStoreUnpackPremultiplyAlpha.setDefault();
-	}
-	_uploadDomImage(image, gl) {
-		gl.texImage2D(gl.TEXTURE_2D, 0, this.format, this.format, gl.UNSIGNED_BYTE, image);
-	}
-	_uploadRawData(image, wantPremultiply, width, height, gl) {
-		let { data } = image;
-		if (wantPremultiply && data) data = premultiplyAlpha(data);
-		gl.texImage2D(gl.TEXTURE_2D, 0, this.format, width, height, 0, this.format, gl.UNSIGNED_BYTE, data);
-	}
-	_updateDomImage(image, x, y, gl) {
-		gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, gl.RGBA, gl.UNSIGNED_BYTE, image);
-	}
-	_updateRawData(image, wantPremultiply, x, y, width, height, gl) {
-		let { data } = image;
-		if (wantPremultiply && data) data = premultiplyAlpha(data);
-		gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, width, height, gl.RGBA, gl.UNSIGNED_BYTE, data);
-	}
-	bind(magFilter, wrap, minFilter) {
-		const { context } = this;
-		const { gl } = context;
-		if (this.texture !== this._ownedHandle) this.texture = this._ownedHandle;
-		gl.bindTexture(gl.TEXTURE_2D, this.texture);
-		if ((minFilter === gl.LINEAR_MIPMAP_NEAREST || minFilter === gl.LINEAR_MIPMAP_LINEAR) && !this.useMipmap) minFilter = gl.LINEAR;
-		const effectiveMinFilter = minFilter || magFilter;
-		if (magFilter !== this.magFilter) {
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, magFilter);
-			this.magFilter = magFilter;
-		}
-		if (effectiveMinFilter !== this.minFilter) {
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, effectiveMinFilter);
-			this.minFilter = effectiveMinFilter;
-		}
-		if (wrap !== this.wrap) {
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap);
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
-			this.wrap = wrap;
-		}
-	}
-	/**
-	* Builds the mip chain after the texture was drawn into as a framebuffer attachment.
-	* An allocation without pixels (`data: null`) gets no chain from `update`, so a render target is built once, here, after the draw.
-	*/
-	generateMipmap() {
-		if (!this.useMipmap) return;
-		const { gl } = this.context;
-		gl.bindTexture(gl.TEXTURE_2D, this.texture);
-		gl.generateMipmap(gl.TEXTURE_2D);
-	}
-	destroy() {
-		const { gl } = this.context;
-		gl.deleteTexture(this.texture);
-		this.texture = null;
-		this._ownedHandle = null;
-	}
-};
-// src/data/dem_data.ts
-/**
-* DEMData is a data structure for decoding, backfilling, and storing elevation data for processing in the hillshade shaders
-* data can be populated either from a png raw image tile or from serialized data sent back from a worker. When data is initially
-* loaded from a image tile, we decode the pixel values using the appropriate decoding formula, but we store the
-* elevation data as an Int32 value. we add 65536 (2^16) to eliminate negative values and enable the use of
-* integer overflow when creating the texture used in the hillshadePrepare step.
-*
-* DEMData also handles the backfilling of data from a tile's neighboring tiles. This is necessary because we use a pixel's 8
-* surrounding pixel values to compute the slope at that pixel, and we cannot accurately calculate the slope at pixels on a
-* tile's edge without backfilling from neighboring tiles.
-*/
-var DEMData = class DEMData {
-	static {
-		this.byteViewCache = /* @__PURE__ */ new WeakMap();
-	}
-	/**
-	* Constructs a `DEMData` object
-	* @param uid - the tile's unique id
-	* @param data - RGBAImage data has uniform 2px padding on all sides: square tile edge size defines stride
-	// and dim is calculated as stride - 4.
-	* @param encoding - the encoding type of the data
-	* @param redFactor - the red channel factor used to unpack the data, used for `custom` encoding only
-	* @param greenFactor - the green channel factor used to unpack the data, used for `custom` encoding only
-	* @param blueFactor - the blue channel factor used to unpack the data, used for `custom` encoding only
-	* @param baseShift - the base shift used to unpack the data, used for `custom` encoding only
-	*/
-	constructor(uid, data, encoding, redFactor = 1, greenFactor = 1, blueFactor = 1, baseShift = 0) {
-		this.uid = uid;
-		if (data.height !== data.width) throw new RangeError("DEM tiles must be square");
-		if (encoding && ![
-			"mapbox",
-			"terrarium",
-			"custom"
-		].includes(encoding)) {
-			warnOnce(`"${encoding}" is not a valid encoding type. Valid types include "mapbox", "terrarium" and "custom".`);
-			return;
-		}
-		this.stride = data.height;
-		const dim = this.dim = data.height - 4;
-		this.data = new Uint32Array(data.data.buffer);
-		DEMData.byteViewCache.set(this, new Uint8Array(this.data.buffer));
-		switch (encoding) {
-			case "terrarium":
-				this.redFactor = 256;
-				this.greenFactor = 1;
-				this.blueFactor = 1 / 256;
-				this.baseShift = 32768;
-				break;
-			case "custom":
-				this.redFactor = redFactor;
-				this.greenFactor = greenFactor;
-				this.blueFactor = blueFactor;
-				this.baseShift = baseShift;
-				break;
-			default:
-				this.redFactor = 6553.6;
-				this.greenFactor = 25.6;
-				this.blueFactor = .1;
-				this.baseShift = 1e4;
-		}
-		for (let y = -2; y < dim + 2; y++) {
-			const offset = this._idx(0, Math.max(0, Math.min(dim - 1, y)));
-			if (y < 0 || y >= dim) this.data.copyWithin(this._idx(0, y), offset, offset + dim);
-			this.data.fill(this.data[offset], this._idx(-2, y), this._idx(0, y));
-			this.data.fill(this.data[offset + dim - 1], this._idx(dim, y), this._idx(dim + 1, y) + 1);
-		}
-		const pixels = this._getByteView();
-		this.min = Number.MAX_SAFE_INTEGER;
-		this.max = Number.MIN_SAFE_INTEGER;
-		for (let x = 0; x < dim; x++) for (let y = 0; y < dim; y++) {
-			const index = this._idx(x, y) * 4;
-			const ele = this._unpackAtIndex(pixels, index);
-			if (ele > this.max) this.max = ele;
-			if (ele < this.min) this.min = ele;
-		}
-	}
-	get(x, y) {
-		const pixels = this._getByteView();
-		const index = this._idx(x, y) * 4;
-		return this._unpackAtIndex(pixels, index);
-	}
-	/** `sampleBilinear`, with a point past the border read at the border, as the DEM texture clamps one. */
-	sampleBilinearClamped(x, y) {
-		const last = this.dim - .001;
-		return this.sampleBilinear(Math.max(-1, Math.min(last, x)), Math.max(-1, Math.min(last, y)));
-	}
-	sampleBilinear(x, y) {
-		const cx = Math.floor(x);
-		const cy = Math.floor(y);
-		if (cx < -1 || cx >= this.dim || cy < -1 || cy >= this.dim) throw new RangeError(`Out of range source coordinates for DEM data. x: ${x}, y: ${y}, dim: ${this.dim}`);
-		const pixels = this._getByteView();
-		const index = ((cy + 2) * this.stride + cx + 2) * 4;
-		const strideByteWidth = this.stride * 4;
-		const tx = x - cx;
-		const ty = y - cy;
-		const z00 = this._unpackAtIndex(pixels, index);
-		const z10 = this._unpackAtIndex(pixels, index + 4);
-		const z01 = this._unpackAtIndex(pixels, index + strideByteWidth);
-		const z11 = this._unpackAtIndex(pixels, index + strideByteWidth + 4);
-		return z00 * (1 - tx) * (1 - ty) + z10 * tx * (1 - ty) + z01 * (1 - tx) * ty + z11 * tx * ty;
-	}
-	getUnpackVector() {
-		return [
-			this.redFactor,
-			this.greenFactor,
-			this.blueFactor,
-			this.baseShift
-		];
-	}
-	_idx(x, y) {
-		if (x < -2 || x >= this.dim + 2 || y < -2 || y >= this.dim + 2) throw new RangeError(`Out of range source coordinates for DEM data. x: ${x}, y: ${y}, dim: ${this.dim}`);
-		return (y + 2) * this.stride + (x + 2);
-	}
-	unpack(r, g, b) {
-		return r * this.redFactor + g * this.greenFactor + b * this.blueFactor - this.baseShift;
-	}
-	pack(v) {
-		return packDEMData(v, this.getUnpackVector());
-	}
-	getPixels() {
-		return new RGBAImage({
-			width: this.stride,
-			height: this.stride
-		}, this._getByteView());
-	}
-	backfillBorder(borderTile, dx, dy) {
-		if (this.dim !== borderTile.dim) throw new Error("dem dimension mismatch");
-		let xMin = dx * this.dim, xMax = dx * this.dim + this.dim, yMin = dy * this.dim, yMax = dy * this.dim + this.dim;
-		switch (dx) {
-			case -1:
-				xMin = xMax - 2;
-				break;
-			case 1: xMax = xMin + 2;
-		}
-		switch (dy) {
-			case -1:
-				yMin = yMax - 2;
-				break;
-			case 1: yMax = yMin + 2;
-		}
-		const ox = -dx * this.dim;
-		const oy = -dy * this.dim;
-		for (let y = yMin; y < yMax; y++) for (let x = xMin; x < xMax; x++) this.data[this._idx(x, y)] = borderTile.data[this._idx(x + ox, y + oy)];
-	}
-	_getByteView() {
-		let byteView = DEMData.byteViewCache.get(this);
-		if (byteView?.buffer !== this.data.buffer) {
-			byteView = new Uint8Array(this.data.buffer);
-			DEMData.byteViewCache.set(this, byteView);
-		}
-		return byteView;
-	}
-	_unpackAtIndex(pixels, index) {
-		return this.unpack(pixels[index], pixels[index + 1], pixels[index + 2]);
-	}
-};
-/**
-* Packs an elevation into the RGB channels that {@link DEMData.unpack} decodes with the given
-* unpack vector `[redFactor, greenFactor, blueFactor, baseShift]`.
-*
-* A channel whose factor is 0 contributes nothing to the decoded elevation, so it packs to 0 and
-* takes no part in the scale the other channels are quantized by. When all three factors are 0
-* every color decodes to `-baseShift`, and the packed color is black.
-*/
-function packDEMData(v, unpackVector) {
-	const redFactor = unpackVector[0];
-	const greenFactor = unpackVector[1];
-	const blueFactor = unpackVector[2];
-	const baseShift = unpackVector[3];
-	const factors = [
-		redFactor,
-		greenFactor,
-		blueFactor
-	].filter((factor) => factor !== 0);
-	if (factors.length === 0) return {
-		r: 0,
-		g: 0,
-		b: 0
-	};
-	const minScale = Math.min(...factors);
-	const vScaled = Math.round((v + baseShift) / minScale);
-	const packChannel = (factor) => factor === 0 ? 0 : Math.floor(vScaled * minScale / factor) % 256;
-	return {
-		r: packChannel(redFactor),
-		g: packChannel(greenFactor),
-		b: packChannel(blueFactor)
-	};
-}
-register("DEMData", DEMData);
-// src/style/style_layer/color_relief_style_layer.ts
-const isColorReliefStyleLayer = (layer) => layer.type === "color-relief";
-var ColorReliefStyleLayer = class extends StyleLayer {
-	constructor(layer, globalState) {
-		super(layer, color_relief_style_layer_properties_g_default, globalState);
-	}
-	/**
-	* Create the color ramp, enforcing a maximum length for the vectors. This modifies the internal color ramp,
-	* so that the remapping is only performed once.
-	*
-	* @param maxLength - the maximum number of stops in the color ramp
-	*
-	* @return a `ColorRamp` object with no more than `maxLength` stops.
-	*
-	*/
-	_createColorRamp(maxLength) {
-		const colorRamp = {
-			elevationStops: [],
-			colorStops: []
-		};
-		const expression = this._transitionablePaint._values["color-relief-color"].value.expression;
-		if (expression instanceof ZoomConstantExpression && expression._styleExpression.expression instanceof Interpolate) {
-			this.colorRampExpression = expression;
-			const interpolater = expression._styleExpression.expression;
-			colorRamp.elevationStops = interpolater.labels;
-			colorRamp.colorStops = [];
-			for (const label of colorRamp.elevationStops) colorRamp.colorStops.push(interpolater.evaluate({ globals: { elevation: label } }));
-		}
-		if (colorRamp.elevationStops.length < 1) {
-			colorRamp.elevationStops = [0];
-			colorRamp.colorStops = [Color.transparent];
-		}
-		if (colorRamp.elevationStops.length < 2) {
-			colorRamp.elevationStops.push(colorRamp.elevationStops[0] + 1);
-			colorRamp.colorStops.push(colorRamp.colorStops[0]);
-		}
-		if (colorRamp.elevationStops.length <= maxLength) return colorRamp;
-		const remappedColorRamp = {
-			elevationStops: [],
-			colorStops: []
-		};
-		const remapStepSize = (colorRamp.elevationStops.length - 1) / (maxLength - 1);
-		for (let i = 0; i < colorRamp.elevationStops.length - .5; i += remapStepSize) {
-			remappedColorRamp.elevationStops.push(colorRamp.elevationStops[Math.round(i)]);
-			remappedColorRamp.colorStops.push(colorRamp.colorStops[Math.round(i)]);
-		}
-		warnOnce(`Too many colors in specification of ${this.id} color-relief layer, may not render properly. Max possible colors: ${maxLength}, provided: ${colorRamp.elevationStops.length}`);
-		return remappedColorRamp;
-	}
-	_colorRampChanged() {
-		return this.colorRampExpression != this._transitionablePaint._values["color-relief-color"].value.expression;
-	}
-	getColorRampTextures(context, maxLength, unpackVector) {
-		if (this.colorRampTextures && !this._colorRampChanged()) return this.colorRampTextures;
-		const colorRamp = this._createColorRamp(maxLength);
-		const colorImage = new RGBAImage({
-			width: colorRamp.colorStops.length,
-			height: 1
-		});
-		const elevationImage = new RGBAImage({
-			width: colorRamp.colorStops.length,
-			height: 1
-		});
-		for (let i = 0; i < colorRamp.elevationStops.length; i++) {
-			const elevationPacked = packDEMData(colorRamp.elevationStops[i], unpackVector);
-			elevationImage.setPixel(0, i, new Color(elevationPacked.r / 255, elevationPacked.g / 255, elevationPacked.b / 255, 1));
-			colorImage.setPixel(0, i, colorRamp.colorStops[i]);
-		}
-		this.colorRampTextures = {
-			elevationTexture: new Texture(context, elevationImage, context.gl.RGBA),
-			colorTexture: new Texture(context, colorImage, context.gl.RGBA)
-		};
-		return this.colorRampTextures;
-	}
-	hasOffscreenPass() {
-		return !this.isHidden() && !!this.colorRampTextures;
 	}
 };
 // src/data/bucket/fill_attributes.ts
@@ -24677,6 +24582,168 @@ function fillSegmentsLines(segmentsLines, vertexArray, lineIndexArray, flattened
 		segment.primitiveLength++;
 	}
 }
+// src/data/bucket/round_polygon_corners.ts
+/**
+* Rounds polygon corners by calculating arc points at each corner vertex.
+* A distance of zero or less disables rounding.
+* @param polygon - Collection of polygon rings (outer ring and hole rings)
+* @param distanceInTileUnits - Corner rounding distance in tile units, as returned by {@link getTileUnitsForMeters}
+*/
+function roundPolygonCornersIfNeeded(polygon, distanceInTileUnits) {
+	if (distanceInTileUnits <= 0 || !polygon || polygon.length === 0) return polygon;
+	return polygon.map((ring) => roundRing(ring, distanceInTileUnits));
+}
+/**
+* Converts a distance in meters to tile units at the center of the given tile. The result only
+* depends on the tile, so it is computed once per tile rather than once per feature.
+* @param distanceInMeters - Distance in meters
+* @param canonical - Canonical tile ID used for meter to tile unit conversion
+*/
+function getTileUnitsForMeters(distanceInMeters, canonical) {
+	const centerLocation = tileCoordinatesToLocation(EXTENT / 2, EXTENT / 2, canonical);
+	const meterInMercator = MercatorCoordinate.fromLngLat(centerLocation).meterInMercatorCoordinateUnits();
+	const tileUnitsPerMercator = (1 << canonical.z) * EXTENT;
+	return distanceInMeters * meterInMercator * tileUnitsPerMercator;
+}
+/**
+* Cosine of the sharpest turn between two walls that is still shaded as one curved surface, 35 degrees.
+* Rounded corners split their arc into steps of 30 degrees or less.
+*/
+const SMOOTH_WALL_MIN_DOT = Math.cos(35 * Math.PI / 180);
+/**
+* How many times longer than its neighbour a wall has to be to keep its own normal where they meet.
+*/
+const LONG_WALL_RATIO = 2;
+/**
+* Returns the normals of each wall of a rounded ring, indexed by the wall's end vertex, so that the
+* lighting blends across a rounded corner. Boundary and zero-length walls get `null`.
+* @param ring - Ring as passed to the bucket, closed or open
+*/
+function roundedWallNormals(ring) {
+	const perps = [null];
+	for (let p = 1; p < ring.length; p++) {
+		const edge = ring[p].sub(ring[p - 1]);
+		const isWall = !isBoundaryEdge(ring[p], ring[p - 1]) && edge.mag() > 0;
+		perps.push(isWall ? edge._perp() : null);
+	}
+	const last = ring.length - 1;
+	const isClosed = last > 1 && ring[0].equals(ring[last]);
+	const normals = [null];
+	for (let p = 1; p <= last; p++) {
+		const perp = perps[p];
+		if (!perp) {
+			normals.push(null);
+			continue;
+		}
+		const previous = isClosed && p === 1 ? perps[last] : perps[p - 1];
+		const next = isClosed && p === last ? perps[1] : perps[p + 1];
+		normals.push({
+			start: smoothNormal(perp, previous),
+			end: smoothNormal(perp, next)
+		});
+	}
+	return normals;
+}
+/**
+* Returns the normal of a wall at the vertex it shares with a neighbouring wall. At a shallow turn both
+* walls share one normal: the much longer wall's own, which keeps a straight wall evenly lit up to the
+* arc, or else their average weighted by length. At a sharp turn the wall keeps its own.
+* @param perp - Perpendicular of the wall, as long as the wall
+* @param neighbour - Perpendicular of the neighbouring wall, if there is one
+*/
+function smoothNormal(perp, neighbour) {
+	if (!neighbour) return perp.unit();
+	const length = perp.mag();
+	const neighbourLength = neighbour.mag();
+	if (perp.x * neighbour.x + perp.y * neighbour.y < SMOOTH_WALL_MIN_DOT * length * neighbourLength || length >= LONG_WALL_RATIO * neighbourLength) return perp.unit();
+	if (neighbourLength >= LONG_WALL_RATIO * length) return neighbour.unit();
+	return perp.add(neighbour)._unit();
+}
+/**
+* Rounds the corners of a single ring.
+*
+* Corners that tile clipping created are left sharp: they belong to the cut rather than to the
+* feature, and the neighbouring tile cuts the same feature elsewhere, so rounding them would leave
+* the two halves out of step. Every vertex ends up on the integer tile grid, because triangulation,
+* subdivision and the vertex buffers snap and deduplicate vertices there - arcs finer than a tile
+* unit would otherwise be merged only after they were triangulated, turning the mesh into spikes.
+*
+* A ring that collapses into fewer than three distinct vertices is returned unchanged.
+* @param ring - Ring to round, closed or open
+* @param distanceInTileUnits - Corner rounding distance, already converted to tile units
+*/
+function roundRing(ring, distanceInTileUnits) {
+	if (!ring || ring.length < 3) return ring;
+	const isClosed = ring[0].x === ring[ring.length - 1].x && ring[0].y === ring[ring.length - 1].y;
+	const vertexCount = isClosed ? ring.length - 1 : ring.length;
+	if (vertexCount < 3) return ring;
+	const newRing = [];
+	let previousIsBoundary = isBoundaryEdge(ring[vertexCount - 1], ring[0]);
+	for (let i = 0; i < vertexCount; i++) {
+		const previous = ring[(i - 1 + vertexCount) % vertexCount];
+		const current = ring[i];
+		const next = ring[(i + 1) % vertexCount];
+		const nextIsBoundary = isBoundaryEdge(current, next);
+		if (previousIsBoundary || nextIsBoundary) newRing.push(current.clone());
+		else appendRoundCorner(newRing, previous, current, next, distanceInTileUnits);
+		previousIsBoundary = nextIsBoundary;
+	}
+	const snapped = snapToIntegerGrid(newRing);
+	if (snapped.length < 3) return ring;
+	if (isClosed) snapped.push(snapped[0].clone());
+	return snapped;
+}
+/**
+* Rounds every vertex to the integer tile grid, dropping vertices that collapse onto their neighbour.
+* The ring is treated as closed, so the wrap-around duplicate is dropped as well.
+* @param ring - Ring to snap
+*/
+function snapToIntegerGrid(ring) {
+	const snapped = [];
+	for (const p of ring) {
+		const point = p.round();
+		const previous = snapped[snapped.length - 1];
+		if (previous?.x === point.x && previous?.y === point.y) continue;
+		snapped.push(point);
+	}
+	while (snapped.length > 1 && snapped[0].x === snapped[snapped.length - 1].x && snapped[0].y === snapped[snapped.length - 1].y) snapped.pop();
+	return snapped;
+}
+/**
+* Appends the arc that replaces one corner, or the corner itself when it is too shallow or too sharp
+* to round.
+* @param newRing - Ring being built, the arc points are appended to it
+* @param prev - Vertex before the corner
+* @param current - The corner
+* @param next - Vertex after the corner
+* @param distanceInTileUnits - Corner rounding distance, already converted to tile units
+*/
+function appendRoundCorner(newRing, prev, current, next, distanceInTileUnits) {
+	const ua = prev.sub(current);
+	const ub = next.sub(current);
+	const lenA = ua.mag();
+	const lenB = ub.mag();
+	if (lenA < 1e-6 || lenB < 1e-6) {
+		newRing.push(current.clone());
+		return;
+	}
+	ua._div(lenA);
+	ub._div(lenB);
+	const dot = ua.x * ub.x + ua.y * ub.y;
+	if (Math.abs(dot) > Math.cos(5 * Math.PI / 180)) {
+		newRing.push(current.clone());
+		return;
+	}
+	const maxEdgeLenPercent = .2;
+	const r = Math.min(distanceInTileUnits, lenA * maxEdgeLenPercent, lenB * maxEdgeLenPercent);
+	const tangentA = current.add(ua.mult(r));
+	const tangentB = current.add(ub.mult(r));
+	const cosHalfTheta = Math.sqrt((1 + dot) / 2);
+	const center = current.add(ua.add(ub)._unit()._mult(r / cosHalfTheta));
+	const sweepAngle = tangentA.sub(center).angleWith(tangentB.sub(center));
+	const numSegments = Math.max(2, Math.ceil(Math.abs(sweepAngle) / (Math.PI / 6) - 1e-6));
+	for (let s = 0; s <= numSegments; s++) newRing.push(tangentA.rotateAround(sweepAngle * (s / numSegments), center));
+}
 // src/data/bucket/fill_bucket.ts
 const EARCUT_MAX_RINGS$1 = 500;
 var FillBucket = class {
@@ -24704,6 +24771,8 @@ var FillBucket = class {
 		const bucketFeatures = [];
 		const globalProperties = new EvaluationParameters(this.zoom);
 		const needGeometry = this.layers[0]._featureFilter.needGeometry;
+		const roundedCornerDistanceInMeters = this.layers[0].paint.get("fill-rounded-corner-distance");
+		const roundedCornerDistance = roundedCornerDistanceInMeters > 0 ? getTileUnitsForMeters(roundedCornerDistanceInMeters, canonical) : 0;
 		for (const { feature, id, index, sourceLayerIndex } of features) {
 			const evaluationFeature = toEvaluationFeature(feature, needGeometry);
 			if (!this.layers[0]._featureFilter.filter(globalProperties, evaluationFeature, canonical)) continue;
@@ -24714,22 +24783,33 @@ var FillBucket = class {
 				type: feature.type,
 				sourceLayerIndex,
 				index,
-				geometry: needGeometry ? evaluationFeature.geometry : loadGeometry(feature),
+				geometry: roundPolygonCornersIfNeeded(needGeometry ? evaluationFeature.geometry : loadGeometry(feature), roundedCornerDistance),
 				patterns: {},
 				sortKey
 			};
+			if (!sortFeaturesByKey) {
+				this.addBucketFeature(bucketFeature, feature, options, canonical);
+				continue;
+			}
 			bucketFeatures.push(bucketFeature);
 		}
-		if (sortFeaturesByKey) bucketFeatures.sort((a, b) => a.sortKey - b.sortKey);
-		for (const bucketFeature of bucketFeatures) {
-			const { geometry, index, sourceLayerIndex } = bucketFeature;
-			if (this.hasDependencies) {
-				const patternFeature = addPatternDependencies("fill", this.layers, bucketFeature, { zoom: this.zoom }, options);
-				this.patternFeatures.push(patternFeature);
-			} else this.addFeature(bucketFeature, geometry, index, canonical, {}, options.subdivisionGranularity);
-			const feature = features[index].feature;
-			options.featureIndex.insert(feature, geometry, index, sourceLayerIndex, this.index);
-		}
+		if (!sortFeaturesByKey) return;
+		bucketFeatures.sort((a, b) => a.sortKey - b.sortKey);
+		for (const bucketFeature of bucketFeatures) this.addBucketFeature(bucketFeature, features[bucketFeature.index].feature, options, canonical);
+	}
+	/**
+	* Adds a feature to the bucket, or to the features waiting for their pattern, and to the feature index.
+	*
+	* Without a sort key, {@link populate} calls it as soon as a feature is read, so that its geometry can be
+	* garbage collected without waiting for the rest of the layer.
+	*/
+	addBucketFeature(bucketFeature, feature, options, canonical) {
+		const { geometry, index, sourceLayerIndex } = bucketFeature;
+		if (this.hasDependencies) {
+			const patternFeature = addPatternDependencies("fill", this.layers, bucketFeature, { zoom: this.zoom }, options);
+			this.patternFeatures.push(patternFeature);
+		} else this.addFeature(bucketFeature, geometry, index, canonical, {}, options.subdivisionGranularity);
+		options.featureIndex.insert(feature, geometry, index, sourceLayerIndex, this.index);
 	}
 	update(states, vtLayer, imagePositions) {
 		if (!this.stateDependentLayers.length) return;
@@ -24834,6 +24914,10 @@ var FillStyleLayer = class extends StyleLayer {
 		super.recalculate(parameters, availableImages);
 		const outlineColor = this.paint._values["fill-outline-color"];
 		if (outlineColor.value.kind === "constant" && outlineColor.value.value === void 0) this.paint._values["fill-outline-color"] = this.paint._values["fill-color"];
+	}
+	/** Rebuilds the tiles when `fill-rounded-corner-distance` changes, since the bucket rounds the geometry by it. */
+	_paintPropertyRequiresRelayout(name) {
+		return name === "fill-rounded-corner-distance";
 	}
 	createBucket(parameters) {
 		return new FillBucket(parameters);
@@ -25223,168 +25307,6 @@ function readValueMessage(pbf) {
 	if (value == null) throw new Error("unknown feature value");
 	return value;
 }
-// src/data/bucket/round_polygon_corners.ts
-/**
-* Rounds polygon corners by calculating arc points at each corner vertex.
-* A distance of zero or less disables rounding.
-* @param polygon - Collection of polygon rings (outer ring and hole rings)
-* @param distanceInTileUnits - Corner rounding distance in tile units, as returned by {@link getTileUnitsForMeters}
-*/
-function roundPolygonCornersIfNeeded(polygon, distanceInTileUnits) {
-	if (distanceInTileUnits <= 0 || !polygon || polygon.length === 0) return polygon;
-	return polygon.map((ring) => roundRing(ring, distanceInTileUnits));
-}
-/**
-* Converts a distance in meters to tile units at the center of the given tile. The result only
-* depends on the tile, so it is computed once per tile rather than once per feature.
-* @param distanceInMeters - Distance in meters
-* @param canonical - Canonical tile ID used for meter to tile unit conversion
-*/
-function getTileUnitsForMeters(distanceInMeters, canonical) {
-	const centerLocation = tileCoordinatesToLocation(EXTENT / 2, EXTENT / 2, canonical);
-	const meterInMercator = MercatorCoordinate.fromLngLat(centerLocation).meterInMercatorCoordinateUnits();
-	const tileUnitsPerMercator = (1 << canonical.z) * EXTENT;
-	return distanceInMeters * meterInMercator * tileUnitsPerMercator;
-}
-/**
-* Cosine of the sharpest turn between two walls that is still shaded as one curved surface, 35 degrees.
-* Rounded corners split their arc into steps of 30 degrees or less.
-*/
-const SMOOTH_WALL_MIN_DOT = Math.cos(35 * Math.PI / 180);
-/**
-* How many times longer than its neighbour a wall has to be to keep its own normal where they meet.
-*/
-const LONG_WALL_RATIO = 2;
-/**
-* Returns the normals of each wall of a rounded ring, indexed by the wall's end vertex, so that the
-* lighting blends across a rounded corner. Boundary and zero-length walls get `null`.
-* @param ring - Ring as passed to the bucket, closed or open
-*/
-function roundedWallNormals(ring) {
-	const perps = [null];
-	for (let p = 1; p < ring.length; p++) {
-		const edge = ring[p].sub(ring[p - 1]);
-		const isWall = !isBoundaryEdge(ring[p], ring[p - 1]) && edge.mag() > 0;
-		perps.push(isWall ? edge._perp() : null);
-	}
-	const last = ring.length - 1;
-	const isClosed = last > 1 && ring[0].equals(ring[last]);
-	const normals = [null];
-	for (let p = 1; p <= last; p++) {
-		const perp = perps[p];
-		if (!perp) {
-			normals.push(null);
-			continue;
-		}
-		const previous = isClosed && p === 1 ? perps[last] : perps[p - 1];
-		const next = isClosed && p === last ? perps[1] : perps[p + 1];
-		normals.push({
-			start: smoothNormal(perp, previous),
-			end: smoothNormal(perp, next)
-		});
-	}
-	return normals;
-}
-/**
-* Returns the normal of a wall at the vertex it shares with a neighbouring wall. At a shallow turn both
-* walls share one normal: the much longer wall's own, which keeps a straight wall evenly lit up to the
-* arc, or else their average weighted by length. At a sharp turn the wall keeps its own.
-* @param perp - Perpendicular of the wall, as long as the wall
-* @param neighbour - Perpendicular of the neighbouring wall, if there is one
-*/
-function smoothNormal(perp, neighbour) {
-	if (!neighbour) return perp.unit();
-	const length = perp.mag();
-	const neighbourLength = neighbour.mag();
-	if (perp.x * neighbour.x + perp.y * neighbour.y < SMOOTH_WALL_MIN_DOT * length * neighbourLength || length >= LONG_WALL_RATIO * neighbourLength) return perp.unit();
-	if (neighbourLength >= LONG_WALL_RATIO * length) return neighbour.unit();
-	return perp.add(neighbour)._unit();
-}
-/**
-* Rounds the corners of a single ring.
-*
-* Corners that tile clipping created are left sharp: they belong to the cut rather than to the
-* feature, and the neighbouring tile cuts the same feature elsewhere, so rounding them would leave
-* the two halves out of step. Every vertex ends up on the integer tile grid, because triangulation,
-* subdivision and the vertex buffers snap and deduplicate vertices there - arcs finer than a tile
-* unit would otherwise be merged only after they were triangulated, turning the mesh into spikes.
-*
-* A ring that collapses into fewer than three distinct vertices is returned unchanged.
-* @param ring - Ring to round, closed or open
-* @param distanceInTileUnits - Corner rounding distance, already converted to tile units
-*/
-function roundRing(ring, distanceInTileUnits) {
-	if (!ring || ring.length < 3) return ring;
-	const isClosed = ring[0].x === ring[ring.length - 1].x && ring[0].y === ring[ring.length - 1].y;
-	const vertexCount = isClosed ? ring.length - 1 : ring.length;
-	if (vertexCount < 3) return ring;
-	const newRing = [];
-	let previousIsBoundary = isBoundaryEdge(ring[vertexCount - 1], ring[0]);
-	for (let i = 0; i < vertexCount; i++) {
-		const previous = ring[(i - 1 + vertexCount) % vertexCount];
-		const current = ring[i];
-		const next = ring[(i + 1) % vertexCount];
-		const nextIsBoundary = isBoundaryEdge(current, next);
-		if (previousIsBoundary || nextIsBoundary) newRing.push(current.clone());
-		else appendRoundCorner(newRing, previous, current, next, distanceInTileUnits);
-		previousIsBoundary = nextIsBoundary;
-	}
-	const snapped = snapToIntegerGrid(newRing);
-	if (snapped.length < 3) return ring;
-	if (isClosed) snapped.push(snapped[0].clone());
-	return snapped;
-}
-/**
-* Rounds every vertex to the integer tile grid, dropping vertices that collapse onto their neighbour.
-* The ring is treated as closed, so the wrap-around duplicate is dropped as well.
-* @param ring - Ring to snap
-*/
-function snapToIntegerGrid(ring) {
-	const snapped = [];
-	for (const p of ring) {
-		const point = p.round();
-		const previous = snapped[snapped.length - 1];
-		if (previous?.x === point.x && previous?.y === point.y) continue;
-		snapped.push(point);
-	}
-	while (snapped.length > 1 && snapped[0].x === snapped[snapped.length - 1].x && snapped[0].y === snapped[snapped.length - 1].y) snapped.pop();
-	return snapped;
-}
-/**
-* Appends the arc that replaces one corner, or the corner itself when it is too shallow or too sharp
-* to round.
-* @param newRing - Ring being built, the arc points are appended to it
-* @param prev - Vertex before the corner
-* @param current - The corner
-* @param next - Vertex after the corner
-* @param distanceInTileUnits - Corner rounding distance, already converted to tile units
-*/
-function appendRoundCorner(newRing, prev, current, next, distanceInTileUnits) {
-	const ua = prev.sub(current);
-	const ub = next.sub(current);
-	const lenA = ua.mag();
-	const lenB = ub.mag();
-	if (lenA < 1e-6 || lenB < 1e-6) {
-		newRing.push(current.clone());
-		return;
-	}
-	ua._div(lenA);
-	ub._div(lenB);
-	const dot = ua.x * ub.x + ua.y * ub.y;
-	if (Math.abs(dot) > Math.cos(5 * Math.PI / 180)) {
-		newRing.push(current.clone());
-		return;
-	}
-	const maxEdgeLenPercent = .2;
-	const r = Math.min(distanceInTileUnits, lenA * maxEdgeLenPercent, lenB * maxEdgeLenPercent);
-	const tangentA = current.add(ua.mult(r));
-	const tangentB = current.add(ub.mult(r));
-	const cosHalfTheta = Math.sqrt((1 + dot) / 2);
-	const center = current.add(ua.add(ub)._unit()._mult(r / cosHalfTheta));
-	const sweepAngle = tangentA.sub(center).angleWith(tangentB.sub(center));
-	const numSegments = Math.max(2, Math.ceil(Math.abs(sweepAngle) / (Math.PI / 6) - 1e-6));
-	for (let s = 0; s <= numSegments; s++) newRing.push(tangentA.rotateAround(sweepAngle * (s / numSegments), center));
-}
 // src/data/bucket/fill_extrusion_bucket.ts
 const EARCUT_MAX_RINGS = 500;
 const FACTOR = Math.pow(2, 13);
@@ -25619,7 +25541,6 @@ const getLayout$2 = () => layout$5 = layout$5 || new Properties({
 let paint$3;
 const getPaint$3 = () => paint$3 = paint$3 || new Properties({
 	"fill-extrusion-opacity": new DataDrivenProperty(latest["paint_fill-extrusion"]["fill-extrusion-opacity"], "fill-extrusion-opacity"),
-	"fill-extrusion-layer-opacity": new DataConstantProperty(latest["paint_fill-extrusion"]["fill-extrusion-layer-opacity"], "fill-extrusion-layer-opacity"),
 	"fill-extrusion-color": new DataDrivenProperty(latest["paint_fill-extrusion"]["fill-extrusion-color"], "fill-extrusion-color"),
 	"fill-extrusion-translate": new DataConstantProperty(latest["paint_fill-extrusion"]["fill-extrusion-translate"], "fill-extrusion-translate"),
 	"fill-extrusion-translate-anchor": new DataConstantProperty(latest["paint_fill-extrusion"]["fill-extrusion-translate-anchor"], "fill-extrusion-translate-anchor"),
@@ -25730,6 +25651,98 @@ function checkIntersection(projectedBase, projectedTop, projectedQueryGeometry) 
 	}
 	return closestDistance === 1e400 ? false : closestDistance;
 }
+// src/data/bucket/heatmap_bucket.ts
+var HeatmapBucket = class extends CircleBucket {};
+register("HeatmapBucket", HeatmapBucket, { omit: ["layers"] });
+// src/style/style_layer/heatmap_style_layer_properties.g.ts
+let paint$2;
+const getPaint$2 = () => paint$2 = paint$2 || new Properties({
+	"heatmap-radius": new DataDrivenProperty(latest["paint_heatmap"]["heatmap-radius"], "heatmap-radius"),
+	"heatmap-weight": new DataDrivenProperty(latest["paint_heatmap"]["heatmap-weight"], "heatmap-weight"),
+	"heatmap-intensity": new DataConstantProperty(latest["paint_heatmap"]["heatmap-intensity"], "heatmap-intensity"),
+	"heatmap-color": new ColorRampProperty(latest["paint_heatmap"]["heatmap-color"], "heatmap-color"),
+	"heatmap-opacity": new DataConstantProperty(latest["paint_heatmap"]["heatmap-opacity"], "heatmap-opacity")
+});
+var heatmap_style_layer_properties_g_default = { get paint() {
+	return getPaint$2();
+} };
+// src/util/color_ramp.ts
+/**
+* Given an expression that should evaluate to a color ramp,
+* return a RGBA image representing that ramp expression.
+*/
+function renderColorRamp(params) {
+	const evaluationGlobals = {};
+	const width = params.resolution || 256;
+	const height = params.clips ? params.clips.length : 1;
+	const image = params.image || new RGBAImage({
+		width,
+		height
+	});
+	if (!isPowerOfTwo(width)) throw new Error(`width is not a power of 2 - ${width}`);
+	const renderPixel = (stride, index, progress) => {
+		evaluationGlobals[params.evaluationKey] = progress;
+		const pxColor = params.expression.evaluate(evaluationGlobals);
+		image.setPixel(stride / 4 / width, index / 4, pxColor);
+	};
+	if (!params.clips) for (let i = 0, j = 0; i < width; i++, j += 4) {
+		const progress = i / (width - 1);
+		renderPixel(0, j, progress);
+	}
+	else for (let clip = 0, stride = 0; clip < height; ++clip, stride += width * 4) for (let i = 0, j = 0; i < width; i++, j += 4) {
+		const progress = i / (width - 1);
+		const { start, end } = params.clips[clip];
+		const evaluationProgress = start * (1 - progress) + end * progress;
+		renderPixel(stride, j, evaluationProgress);
+	}
+	return image;
+}
+// src/style/style_layer/heatmap_style_layer.ts
+const HEATMAP_FULL_RENDER_FBO_KEY = "big-fb";
+const isHeatmapStyleLayer = (layer) => layer.type === "heatmap";
+/**
+* A style layer that defines a heatmap
+*/
+var HeatmapStyleLayer = class extends StyleLayer {
+	createBucket(options) {
+		return new HeatmapBucket(options);
+	}
+	constructor(layer, globalState) {
+		super(layer, heatmap_style_layer_properties_g_default, globalState);
+		this.heatmapFbos = /* @__PURE__ */ new Map();
+		this._updateColorRamp();
+	}
+	_handleSpecialPaintPropertyUpdate(name) {
+		if (name === "heatmap-color") this._updateColorRamp();
+	}
+	_updateColorRamp() {
+		const expression = this._transitionablePaint._values["heatmap-color"].value.expression;
+		this.colorRamp = renderColorRamp({
+			expression,
+			evaluationKey: "heatmapDensity",
+			image: this.colorRamp
+		});
+		this.colorRampTexture = null;
+	}
+	resize() {
+		if (this.heatmapFbos.has("big-fb")) this.heatmapFbos.delete(HEATMAP_FULL_RENDER_FBO_KEY);
+	}
+	queryRadius(bucket) {
+		return getMaximumPaintValue("heatmap-radius", this, bucket);
+	}
+	queryIntersectsFeature({ queryGeometry, feature, featureState, geometry, projectedCamera, pixelsToTileUnits, unwrappedTileID, getElevation }) {
+		return circleIntersection({
+			queryGeometry,
+			size: this.paint.get("heatmap-radius").evaluate(feature, featureState) * pixelsToTileUnits,
+			projectedCamera,
+			unwrappedTileID,
+			getElevation
+		}, geometry);
+	}
+	hasOffscreenPass() {
+		return this.paint.get("heatmap-opacity") !== 0 && !this.isHidden();
+	}
+};
 /**
 * Longitude and latitude, which spherical mercator puts in the world square.
 */
@@ -25981,7 +25994,7 @@ function interpolate(vertices, heights, runOf) {
 }
 // src/data/bucket/line_bucket.ts
 const EXTRUDE_SCALE = 63;
-const COS_HALF_SHARP_CORNER = Math.cos(75 / 2 * (Math.PI / 180));
+const COS_HALF_SHARP_CORNER = Math.cos(37.5 * (Math.PI / 180));
 const SHARP_CORNER_OFFSET = 15;
 const DEG_PER_TRIANGLE = 20;
 /**
@@ -25995,6 +26008,11 @@ const MAX_OFFSET_MITER_LENGTH = 2;
 * corner that sharp is offset forwards past its neighbours instead of sideways.
 */
 const OFFSET_FALLBACK_START = 3;
+/**
+* Dash pattern for a feature whose data-driven `line-dasharray` evaluates to null. One dash with no gap
+* draws a solid line, the same as a layer without `line-dasharray`.
+*/
+const DEFAULT_DASHARRAY = [1];
 /**
 * Returns the vector `line-offset` moves a vertex along when the vertex sits on a segment close to a join.
 *
@@ -26019,7 +26037,7 @@ function offsetNormalNearJoin(normal, offsetNormal) {
 function dashesOffsetLine(layer) {
 	return !!layer.paint.get("line-dasharray").constantOr(1) && layer.paint.get("line-offset").constantOr(1) !== 0;
 }
-const LINE_DISTANCE_SCALE = 1 / 2;
+const LINE_DISTANCE_SCALE = .5;
 const WHOLE_LINE = {
 	start: 0,
 	end: 1
@@ -26063,6 +26081,7 @@ var LineBucket = class {
 		}
 		const profile = this.layers[0].layout.get("line-elevation-profile");
 		this.elevated = !profile.isConstant() || !!profile.constantOr("");
+		this.occluded = this.layers.some((layer) => layer.paint.get("line-occlusion-opacity") > 0);
 		this.vertexHeight = 0;
 		this.vertexGround = 1;
 		this.tangentX = 1;
@@ -26091,21 +26110,33 @@ var LineBucket = class {
 				dashes: {},
 				sortKey
 			};
+			if (!sortFeaturesByKey) {
+				this.addBucketFeature(bucketFeature, feature, options, canonical);
+				continue;
+			}
 			bucketFeatures.push(bucketFeature);
 		}
-		if (sortFeaturesByKey) bucketFeatures.sort((a, b) => {
+		if (!sortFeaturesByKey) return;
+		bucketFeatures.sort((a, b) => {
 			return a.sortKey - b.sortKey;
 		});
-		for (const bucketFeature of bucketFeatures) {
-			const { geometry, index, sourceLayerIndex } = bucketFeature;
-			if (this.hasDependencies) {
-				if (hasPattern("line", this.layers, options)) addPatternDependencies("line", this.layers, bucketFeature, { zoom: this.zoom }, options);
-				else if (this.hasLineDasharray(this.layers)) this.addLineDashDependencies(this.layers, bucketFeature, this.zoom, options);
-				this.patternFeatures.push(bucketFeature);
-			} else this.addFeature(bucketFeature, geometry, index, canonical, {}, {}, options.subdivisionGranularity);
-			const feature = features[index].feature;
-			options.featureIndex.insert(feature, geometry, index, sourceLayerIndex, this.index);
-		}
+		for (const bucketFeature of bucketFeatures) this.addBucketFeature(bucketFeature, features[bucketFeature.index].feature, options, canonical);
+	}
+	/**
+	* Adds a feature to the bucket, or to the features waiting for their pattern or dash, and to the feature
+	* index.
+	*
+	* Without a sort key, {@link populate} calls it as soon as a feature is read, so that its geometry can be
+	* garbage collected without waiting for the rest of the layer.
+	*/
+	addBucketFeature(bucketFeature, feature, options, canonical) {
+		const { geometry, index, sourceLayerIndex } = bucketFeature;
+		if (this.hasDependencies) {
+			if (hasPattern("line", this.layers, options)) addPatternDependencies("line", this.layers, bucketFeature, { zoom: this.zoom }, options);
+			else if (this.hasLineDasharray(this.layers)) this.addLineDashDependencies(this.layers, bucketFeature, this.zoom, options);
+			this.patternFeatures.push(bucketFeature);
+		} else this.addFeature(bucketFeature, geometry, index, canonical, {}, {}, options.subdivisionGranularity);
+		options.featureIndex.insert(feature, geometry, index, sourceLayerIndex, this.index);
 	}
 	update(states, vtLayer, imagePositions, dashPositions) {
 		if (!this.stateDependentLayers.length) return;
@@ -26172,7 +26203,7 @@ var LineBucket = class {
 		this.scaledDistance = 0;
 		this.totalDistance = 0;
 		const granularity = canonical ? subdivisionGranularity.line.getGranularityForZoomLevel(canonical.z) : 1;
-		vertices = subdivideVertexLine(vertices, this.elevated ? Math.max(granularity, ELEVATED_GRANULARITY) : granularity);
+		vertices = subdivideVertexLine(vertices, this.elevated || this.occluded ? Math.max(granularity, ELEVATED_GRANULARITY) : granularity);
 		let heights = null;
 		let ground = null;
 		if (this.elevated) ({vertices, heights, ground} = elevateLine(vertices, this.elevationRuns, canonical ? ELEVATION_REACH_METERS * getTileUnitsForMeters(1, canonical) : 0));
@@ -26422,21 +26453,27 @@ var LineBucket = class {
 		}
 		return false;
 	}
+	/**
+	* Adds the dash patterns that each layer with a data-driven `line-dasharray` needs for this feature.
+	*
+	* When the expression fails for a feature, it falls back to the property default, which is null for
+	* `line-dasharray`. Those features get {@link DEFAULT_DASHARRAY}.
+	*/
 	addLineDashDependencies(layers, bucketFeature, zoom, options) {
 		for (const layer of layers) {
 			const dasharrayProperty = layer.paint.get("line-dasharray");
 			if (!dasharrayProperty || dasharrayProperty.value.kind === "constant") continue;
 			const round = layer.layout.get("line-cap").evaluate(bucketFeature, {}) === "round";
 			const min = {
-				dasharray: dasharrayProperty.value.evaluate({ zoom: zoom - 1 }, bucketFeature, {}),
+				dasharray: dasharrayProperty.value.evaluate({ zoom: zoom - 1 }, bucketFeature, {}) ?? DEFAULT_DASHARRAY,
 				round
 			};
 			const mid = {
-				dasharray: dasharrayProperty.value.evaluate({ zoom }, bucketFeature, {}),
+				dasharray: dasharrayProperty.value.evaluate({ zoom }, bucketFeature, {}) ?? DEFAULT_DASHARRAY,
 				round
 			};
 			const max = {
-				dasharray: dasharrayProperty.value.evaluate({ zoom: zoom + 1 }, bucketFeature, {}),
+				dasharray: dasharrayProperty.value.evaluate({ zoom: zoom + 1 }, bucketFeature, {}) ?? DEFAULT_DASHARRAY,
 				round
 			};
 			const minKey = `${min.dasharray.join(",")},${min.round}`;
@@ -26480,8 +26517,8 @@ const getLayout$1 = () => layout$4 = layout$4 || new Properties({
 	"line-rounded-corner-distance": new DataConstantProperty(latest["layout_line"]["line-rounded-corner-distance"], "line-rounded-corner-distance"),
 	"line-elevation-profile": new DataDrivenProperty(latest["layout_line"]["line-elevation-profile"], "line-elevation-profile")
 });
-let paint$2;
-const getPaint$2 = () => paint$2 = paint$2 || new Properties({
+let paint$1;
+const getPaint$1 = () => paint$1 = paint$1 || new Properties({
 	"line-opacity": new DataDrivenProperty(latest["paint_line"]["line-opacity"], "line-opacity"),
 	"line-layer-opacity": new DataConstantProperty(latest["paint_line"]["line-layer-opacity"], "line-layer-opacity"),
 	"line-layer-blend": new DataConstantProperty(latest["paint_line"]["line-layer-blend"], "line-layer-blend"),
@@ -26495,12 +26532,13 @@ const getPaint$2 = () => paint$2 = paint$2 || new Properties({
 	"line-dasharray": new CrossFadedDataDrivenProperty(latest["paint_line"]["line-dasharray"], "line-dasharray"),
 	"line-pattern": new CrossFadedDataDrivenProperty(latest["paint_line"]["line-pattern"], "line-pattern"),
 	"line-gradient": new ColorRampProperty(latest["paint_line"]["line-gradient"], "line-gradient"),
+	"line-occlusion-opacity": new DataConstantProperty(latest["paint_line"]["line-occlusion-opacity"], "line-occlusion-opacity"),
 	"line-pitch-alignment": new DataConstantProperty(latest["paint_line"]["line-pitch-alignment"], "line-pitch-alignment"),
 	"line-depth-occlusion-factor": new DataConstantProperty(latest["paint_line"]["line-depth-occlusion-factor"], "line-depth-occlusion-factor")
 });
 var line_style_layer_properties_g_default = {
 	get paint() {
-		return getPaint$2();
+		return getPaint$1();
 	},
 	get layout() {
 		return getLayout$1();
@@ -26560,6 +26598,16 @@ var LineStyleLayer = class extends StyleLayer {
 	isElevated() {
 		const profile = this.layout.get("line-elevation-profile");
 		return !profile.isConstant() || !!profile.constantOr("");
+	}
+	/** The opacity the parts of the line hidden behind 3D features are drawn at; 0 when they are not drawn. */
+	occlusionOpacity() {
+		if (this.isElevated() && this.paint.get("line-depth-occlusion-factor") === 0) return 0;
+		return this.paint.get("line-occlusion-opacity");
+	}
+	/** Rebuilds the tiles when the hidden parts start or stop being drawn, since the bucket is then cut finer. */
+	_paintPropertyRequiresRelayout(name, oldValue, newValue) {
+		const drawn = (value) => value.value !== void 0 && value.value !== 0;
+		return name === "line-occlusion-opacity" && drawn(oldValue) !== drawn(newValue);
 	}
 	recalculate(parameters, availableImages) {
 		super.recalculate(parameters, availableImages);
@@ -27840,64 +27888,69 @@ function joinChunks(line) {
 	}
 	return points;
 }
-function mergeFromRight(merged, rightIndex, leftKey, rightKey, line) {
-	const i = rightIndex[leftKey];
+function removeLine(output, line) {
+	const lines = output.get(line.feature);
+	lines.delete(line);
+	if (!lines.size) output.delete(line.feature);
+}
+function mergeFromRight(output, rightIndex, leftKey, rightKey, line) {
+	const target = rightIndex[leftKey];
 	delete rightIndex[leftKey];
-	rightIndex[rightKey] = i;
-	const target = merged[i];
+	rightIndex[rightKey] = target;
 	target.last.next = line.first;
 	target.last = line.last;
-	return i;
+	removeLine(output, line);
+	return target;
 }
-function mergeFromLeft(merged, leftIndex, leftKey, rightKey, line) {
-	const i = leftIndex[rightKey];
+function mergeFromLeft(output, leftIndex, leftKey, rightKey, line) {
+	const target = leftIndex[rightKey];
 	delete leftIndex[rightKey];
-	leftIndex[leftKey] = i;
-	const target = merged[i];
+	leftIndex[leftKey] = target;
 	line.last.next = target.first;
 	target.first = line.first;
-	return i;
+	removeLine(output, line);
+	return target;
 }
 function mergeLines(features) {
 	const leftIndex = {};
 	const rightIndex = {};
-	const merged = [];
+	const output = /* @__PURE__ */ new Map();
 	for (const feature of features) {
 		const text = feature.text ? feature.text.toString() : null;
-		const chunk = {
-			points: feature.geometry[0],
-			next: null
-		};
-		const line = {
-			feature,
-			first: chunk,
-			last: chunk
-		};
-		if (!text) {
-			merged.push(line);
-			continue;
+		const lines = /* @__PURE__ */ new Set();
+		for (const points of feature.geometry) {
+			const chunk = {
+				points,
+				next: null
+			};
+			lines.add({
+				feature,
+				first: chunk,
+				last: chunk
+			});
 		}
-		const leftKey = getKey(text, line), rightKey = getKey(text, line, true);
-		if (leftKey in rightIndex && rightKey in leftIndex && rightIndex[leftKey] !== leftIndex[rightKey]) {
-			const j = mergeFromLeft(merged, leftIndex, leftKey, rightKey, line);
-			const i = mergeFromRight(merged, rightIndex, leftKey, rightKey, merged[j]);
-			delete leftIndex[leftKey];
-			delete rightIndex[rightKey];
-			rightIndex[getKey(text, merged[i], true)] = i;
-			merged[j].feature.geometry = null;
-		} else if (leftKey in rightIndex) mergeFromRight(merged, rightIndex, leftKey, rightKey, line);
-		else if (rightKey in leftIndex) mergeFromLeft(merged, leftIndex, leftKey, rightKey, line);
-		else {
-			const i = merged.push(line) - 1;
-			leftIndex[leftKey] = i;
-			rightIndex[rightKey] = i;
+		output.set(feature, lines);
+		if (!text) continue;
+		for (const line of lines) {
+			const leftKey = getKey(text, line), rightKey = getKey(text, line, true);
+			if (leftKey in rightIndex && rightKey in leftIndex && rightIndex[leftKey] !== leftIndex[rightKey]) {
+				const left = mergeFromRight(output, rightIndex, leftKey, rightKey, mergeFromLeft(output, leftIndex, leftKey, rightKey, line));
+				delete leftIndex[leftKey];
+				delete rightIndex[rightKey];
+				rightIndex[getKey(text, left, true)] = left;
+			} else if (leftKey in rightIndex) mergeFromRight(output, rightIndex, leftKey, rightKey, line);
+			else if (rightKey in leftIndex) mergeFromLeft(output, leftIndex, leftKey, rightKey, line);
+			else {
+				leftIndex[leftKey] = line;
+				rightIndex[rightKey] = line;
+			}
 		}
 	}
 	const result = [];
-	for (const line of merged) {
-		const feature = line.feature;
-		if (!feature.geometry) continue;
-		if (line.first.next) feature.geometry[0] = joinChunks(line);
+	for (const [feature, lines] of output) {
+		const geometry = [];
+		for (const line of lines) geometry.push(line.first.next ? joinChunks(line) : line.first.points);
+		feature.geometry = geometry;
 		result.push(feature);
 	}
 	return result;
@@ -29402,6 +29455,7 @@ var PbfReader = class {
 	}
 	readSVarint() {
 		const num = this.readVarint();
+		if (num < 4294967296) return num >>> 1 ^ -(num & 1);
 		return num % 2 === 1 ? (num + 1) / -2 : num / 2;
 	}
 	readBoolean() {
@@ -29613,6 +29667,7 @@ function readGlyph(tag, glyph, pbf) {
 function parseGlyphPbf(data) {
 	return new PbfReader(data).readFields(readFontstacks, []);
 }
+// src/style/style_image.ts
 function isStyleImageWebGLData(data) {
 	return typeof data?.renderWithWebGL === "function";
 }
@@ -30621,7 +30676,7 @@ function getLineLength(line) {
 	return lineLength;
 }
 function getAngleWindowSize(shapedText, glyphSize, boxScale) {
-	return shapedText ? 3 / 5 * glyphSize * boxScale : 0;
+	return shapedText ? .6 * glyphSize * boxScale : 0;
 }
 function getShapedLabelLength(shapedText, shapedIcon) {
 	return Math.max(shapedText ? shapedText.right - shapedText.left : 0, shapedIcon ? shapedIcon.right - shapedIcon.left : 0);
@@ -31787,9 +31842,9 @@ var SymbolBucket = class {
 		const globalProperties = new EvaluationParameters(this.zoom);
 		const keepUpright = layout.get("text-keep-upright");
 		for (const { feature, id, index, sourceLayerIndex } of features) {
-			const needGeometry = layer._featureFilter.needGeometry;
+			const { needGeometry, needCamera } = layer._featureFilter;
 			const evaluationFeature = toEvaluationFeature(feature, needGeometry);
-			if (!layer._featureFilter.filter(globalProperties, evaluationFeature, canonical)) continue;
+			if (!needCamera && !layer._featureFilter.filter(globalProperties, evaluationFeature, canonical)) continue;
 			if (!needGeometry) evaluationFeature.geometry = loadGeometry(feature);
 			if (pointPlacement && feature.type === 1 && isEveryPointOutsideTile(evaluationFeature.geometry)) continue;
 			let text;
@@ -32208,8 +32263,8 @@ const getLayout = () => layout$3 = layout$3 || new Properties({
 	"symbol-anchor-offset": new DataDrivenProperty(latest["layout_symbol"]["symbol-anchor-offset"], "symbol-anchor-offset"),
 	"symbol-anchor-offset-alignment": new DataConstantProperty(latest["layout_symbol"]["symbol-anchor-offset-alignment"], "symbol-anchor-offset-alignment")
 });
-let paint$1;
-const getPaint$1 = () => paint$1 = paint$1 || new Properties({
+let paint;
+const getPaint = () => paint = paint || new Properties({
 	"icon-opacity": new DataDrivenProperty(latest["paint_symbol"]["icon-opacity"], "icon-opacity"),
 	"icon-color": new DataDrivenProperty(latest["paint_symbol"]["icon-color"], "icon-color"),
 	"icon-halo-color": new DataDrivenProperty(latest["paint_symbol"]["icon-halo-color"], "icon-halo-color"),
@@ -32231,7 +32286,7 @@ const getPaint$1 = () => paint$1 = paint$1 || new Properties({
 });
 var symbol_style_layer_properties_g_default = {
 	get paint() {
-		return getPaint$1();
+		return getPaint();
 	},
 	get layout() {
 		return getLayout();
@@ -32318,7 +32373,7 @@ var SymbolStyleLayer = class SymbolStyleLayer extends StyleLayer {
 			this.paint._values[overridable] = new PossiblyEvaluatedPropertyValue(overridden.property, expression, overridden.parameters);
 		}
 	}
-	_handleOverridablePaintPropertyUpdate(name, oldValue, newValue) {
+	_paintPropertyRequiresRelayout(name, oldValue, newValue) {
 		if (!this.layout || oldValue.isDataDriven() || newValue.isDataDriven()) return false;
 		return SymbolStyleLayer.hasPaintOverride(this.layout, name);
 	}
@@ -32357,73 +32412,31 @@ function getIconPadding(layout, feature, canonical, pixelRatio = 1) {
 		values[3] * pixelRatio
 	];
 }
-// src/style/style_layer/background_style_layer_properties.g.ts
-let paint;
-const getPaint = () => paint = paint || new Properties({
-	"background-color": new DataConstantProperty(latest["paint_background"]["background-color"], "background-color"),
-	"background-pattern": new CrossFadedProperty(latest["paint_background"]["background-pattern"], "background-pattern"),
-	"background-opacity": new DataConstantProperty(latest["paint_background"]["background-opacity"], "background-opacity")
-});
-var background_style_layer_properties_g_default = { get paint() {
-	return getPaint();
-} };
-// src/style/style_layer/background_style_layer.ts
-const isBackgroundStyleLayer = (layer) => layer.type === "background";
-var BackgroundStyleLayer = class extends StyleLayer {
-	constructor(layer, globalState) {
-		super(layer, background_style_layer_properties_g_default, globalState);
+// src/style/create_worker_style_layer.ts
+/**
+* Instantiates a style layer for a bucket-producing layer type, or returns `null` for layer types
+* that do not produce vector tile buckets.
+*/
+function createWorkerStyleLayer(layer, globalState) {
+	switch (layer.type) {
+		case "circle": return new CircleStyleLayer(layer, globalState);
+		case "fill": return new FillStyleLayer(layer, globalState);
+		case "fill-extrusion": return new FillExtrusionStyleLayer(layer, globalState);
+		case "heatmap": return new HeatmapStyleLayer(layer, globalState);
+		case "line": return new LineStyleLayer(layer, globalState);
+		case "symbol": return new SymbolStyleLayer(layer, globalState);
+		default: return null;
 	}
-};
-// src/style/style_layer/custom_style_layer.ts
-function validateCustomStyleLayer(layerObject) {
-	const errors = [];
-	const id = layerObject.id;
-	if (id === void 0) errors.push(new ValidationError(`layers.${id}`, null, "missing required property \"id\""));
-	if (layerObject.render === void 0) errors.push(new ValidationError(`layers.${id}`, null, "missing required method \"render\""));
-	if (layerObject.renderingMode && layerObject.renderingMode !== "2d" && layerObject.renderingMode !== "3d") errors.push(new ValidationError(`layers.${id}`, null, "property \"renderingMode\" must be either \"2d\" or \"3d\""));
-	return errors;
 }
-const isCustomStyleLayer = (layer) => layer.type === "custom";
-var CustomStyleLayer = class extends StyleLayer {
-	constructor(implementation, globalState) {
-		super(implementation, {}, globalState);
-		this.onAdd = (map) => {
-			if (this.implementation.onAdd) this.implementation.onAdd(map, map.painter.context.gl);
-		};
-		this.onRemove = (map) => {
-			if (this.implementation.onRemove) this.implementation.onRemove(map, map.painter.context.gl);
-		};
-		this.implementation = implementation;
-	}
-	is3D() {
-		return this.implementation.renderingMode === "3d";
-	}
-	hasOffscreenPass() {
-		return this.implementation.prerender !== void 0;
-	}
-	recalculate() {}
-	updateTransitions() {}
-	hasTransition() {
-		return false;
-	}
-	serialize() {
-		throw new Error("Custom layers cannot be serialized");
-	}
-};
 // src/style/create_style_layer.ts
 function createStyleLayer(layer, globalState) {
 	if (layer.type === "custom") return new CustomStyleLayer(layer, globalState);
 	switch (layer.type) {
 		case "background": return new BackgroundStyleLayer(layer, globalState);
-		case "circle": return new CircleStyleLayer(layer, globalState);
 		case "color-relief": return new ColorReliefStyleLayer(layer, globalState);
-		case "fill": return new FillStyleLayer(layer, globalState);
-		case "fill-extrusion": return new FillExtrusionStyleLayer(layer, globalState);
-		case "heatmap": return new HeatmapStyleLayer(layer, globalState);
 		case "hillshade": return new HillshadeStyleLayer(layer, globalState);
-		case "line": return new LineStyleLayer(layer, globalState);
 		case "raster": return new RasterStyleLayer(layer, globalState);
-		case "symbol": return new SymbolStyleLayer(layer, globalState);
+		default: return createWorkerStyleLayer(layer, globalState);
 	}
 }
 // src/util/style.ts
@@ -33457,8 +33470,14 @@ var GlyphManager = class {
 		const request = await this.requestManager.transformRequest(this.url.replace("{fontstack}", fontstack).replace("{range}", `${begin}-${end}`), "Glyphs");
 		const response = await getArrayBuffer(request, new AbortController());
 		if (!response?.data) throw new Error(`Could not load glyph range. range: ${range}, ${begin}-${end}`);
+		let parsedGlyphs;
+		try {
+			parsedGlyphs = parseGlyphPbf(response.data);
+		} catch (ex) {
+			throw new Error(`Unable to parse the glyph range at ${request.url}, got error: ${ensureError(ex).message}`);
+		}
 		const glyphs = {};
-		for (const glyph of parseGlyphPbf(response.data)) glyphs[glyph.id] = glyph;
+		for (const glyph of parsedGlyphs) glyphs[glyph.id] = glyph;
 		return glyphs;
 	}
 	_warnOnMissingGlyphRange(glyph, range, id, err) {
@@ -33630,6 +33649,78 @@ var GlyphManager = class {
 		this.fontFaceManager.destroy();
 	}
 };
+// src/style/validate_style.ts
+const validateStyle = validateStyleMin;
+/**
+* The source types the spec has a schema for, and therefore the only ones it can judge. Taken from
+* the spec itself so the two cannot drift apart.
+*/
+const SPEC_SOURCE_TYPES = new Set(Object.keys(latest).filter((key) => key.startsWith("source_")).map((key) => key.slice(7).replaceAll("_", "-")));
+/**
+* The sources whose type the spec has no schema for, so it rejects them outright even though we
+* render them: `canvas`, and anything registered with {@link addSourceType}. They are the renderer's
+* business rather than the spec's, so the spec's complaints about them are dropped -- otherwise
+* `map.setStyle(map.getStyle())` would fail on a source the user added correctly.
+*
+* Each such source produces a single error keyed by `sources.<id>`, which is what is matched here.
+* @param style - the style about to be validated
+* @returns the `sources.<id>` key prefixes whose errors should be ignored
+*/
+function unjudgeableSourceKeys(style) {
+	return Object.entries(style.sources ?? {}).filter(([, source]) => !SPEC_SOURCE_TYPES.has(source.type)).map(([id]) => `sources.${id}`);
+}
+/**
+* Validates a whole style and emits what it finds, ignoring the sources the spec cannot judge.
+*
+* @param emitter - the object to fire {@link ErrorEvent}s on
+* @param style - the style to validate
+* @returns whether validation failed, i.e. whether the caller should give up on the style
+*/
+function validateStyleAndEmit(emitter, style) {
+	const ignored = unjudgeableSourceKeys(style);
+	return emitValidationErrors(emitter, validateStyle(style).filter(({ message }) => !ignored.some((key) => message.startsWith(`${key}:`) || message.startsWith(`${key}.`))));
+}
+/**
+* Emits everything a validator found, and reports whether any of it was severe enough to abort.
+*
+* Warnings are logged rather than emitted as errors: the style still renders, just not necessarily
+* as its author intended (e.g. a filter mixing deprecated syntax into an expression tree). Treating
+* them as errors would abort the whole style load and leave a blank map.
+* See https://github.com/maplibre/maplibre-style-spec/issues/1751
+*
+* @param emitter - the object to fire {@link ErrorEvent}s on
+* @param errors - what validation turned up, if anything
+* @returns whether validation failed, i.e. whether the caller should give up on the value
+*/
+function emitValidationErrors(emitter, errors) {
+	let hasErrors = false;
+	for (const error of errors) {
+		if (error.severity === "warning") {
+			warnOnce(error.message);
+			continue;
+		}
+		emitter.fire(new ErrorEvent(new Error(error.message)));
+		hasErrors = true;
+	}
+	return hasErrors;
+}
+/**
+* Runs a validator over a value and emits whatever it finds.
+*
+* @param emitter - the object to fire {@link ErrorEvent}s on
+* @param validator - the validator to run, e.g. {@link validateFilter}
+* @param params - what to validate: the `value`, plus whatever context the validator needs, such as
+* the `key` locating it in the style, or the surrounding `style` that {@link validateStyle.layer} looks at
+* @param options - setter options; validation is skipped entirely when `validate` is `false`
+* @returns whether validation failed, i.e. whether the caller should give up on the value
+*/
+function validateAndEmit(emitter, validator, params, options) {
+	if (options?.validate === false) return false;
+	return emitValidationErrors(emitter, validator({
+		styleSpec: latest,
+		...params
+	}));
+}
 // src/style/light_properties.g.ts
 let properties$2;
 const getProperties$2 = () => properties$2 = properties$2 || new Properties({
@@ -33659,9 +33750,14 @@ var Light = class extends Evented {
 			intensity: this.properties.get("intensity")
 		};
 	}
+	/**
+	* Validates and applies the light. Returns false, after firing `error`, when
+	* the value was rejected and nothing changed.
+	*/
 	setLight(light, options = {}) {
-		if (this._validate(validateStyle.light, light, options)) return;
+		if (this._validate(validateStyle.light, light, options)) return false;
 		this._transitionable.setValues(light);
+		return true;
 	}
 	updateTransitions(parameters) {
 		this._transitioning = this._transitionable.transitioned(parameters, this._transitioning);
@@ -35857,12 +35953,13 @@ var GeoJSONSource = class extends Evented {
 	}
 	/**
 	* Get options for use in determining whether to reload a tile based on the modified features.
+	* A geometry without coordinates is on no tile, so it adds no bounds.
 	* @param affectedGeometries - The feature geometries affected by the update.
 	* @returns A {@link GeoJSONSourceShouldReloadTileOptions} object which contains an array of affected bounds caused by the update.
 	*/
 	_getShouldReloadTileOptions(affectedGeometries) {
 		if (!affectedGeometries) return void 0;
-		return { affectedBounds: affectedGeometries.filter(Boolean).map((g) => getGeoJSONBounds(g)) };
+		return { affectedBounds: affectedGeometries.filter(Boolean).map((g) => getGeoJSONBounds(g)).filter((bounds) => !bounds.isEmpty()) };
 	}
 	/**
 	* Determine whether a tile should be reloaded based on a set of options associated with a {@link MapSourceDataChangedEvent}.
@@ -38682,62 +38779,58 @@ function decodeVarintInt64Value(bytes, pos) {
 	pos.set(index);
 	return value;
 }
+/**
+* Decodes `numValues` unsigned varints of up to 64 bits into doubles, which hold them exactly up to 53 bits, and
+* moves `offset` past the last one. The low 32 bits and the bits above them are accumulated separately, since the
+* bitwise operators only keep 32 bits. Based on https://github.com/mapbox/pbf/blob/main/index.js
+* @throws If a varint is longer than 10 bytes, or if `src` ends before all values are decoded. A varint takes at
+* least one byte, so a `src` with fewer bytes left than `numValues` throws before anything is allocated or decoded.
+*/
 function decodeVarintFloat64(src, offset, numValues) {
+	let position = offset.get();
+	if (numValues > src.length - position) throw truncatedVarintsError(src, numValues);
 	const dst = new Float64Array(numValues);
-	for (let i = 0; i < numValues; i++) dst[i] = decodeVarintFloat64Value(src, offset);
+	for (let i = 0; i < numValues; i++) {
+		let b = src[position++];
+		let low = b & 127;
+		if (b < 128) {
+			dst[i] = low;
+			continue;
+		}
+		b = src[position++];
+		low |= (b & 127) << 7;
+		if (b < 128) {
+			dst[i] = low;
+			continue;
+		}
+		b = src[position++];
+		low |= (b & 127) << 14;
+		if (b < 128) {
+			dst[i] = low;
+			continue;
+		}
+		b = src[position++];
+		low |= (b & 127) << 21;
+		if (b < 128) {
+			dst[i] = low;
+			continue;
+		}
+		b = src[position++];
+		low |= (b & 15) << 28;
+		let high = (b & 112) >> 4;
+		for (let shift = 3; b >= 128; shift += 7) {
+			if (shift > 31) throw new Error("Expected varint not more than 10 bytes");
+			b = src[position++];
+			high |= (b & 127) << shift;
+		}
+		dst[i] = (high >>> 0) * 4294967296 + (low >>> 0);
+	}
+	if (position > src.length) throw truncatedVarintsError(src, numValues);
+	offset.set(position);
 	return dst;
 }
-function decodeVarintFloat64Value(buf, offset) {
-	let val;
-	let b;
-	b = buf[offset.get()];
-	offset.increment();
-	val = b & 127;
-	if (b < 128) return val;
-	b = buf[offset.get()];
-	offset.increment();
-	val |= (b & 127) << 7;
-	if (b < 128) return val;
-	b = buf[offset.get()];
-	offset.increment();
-	val |= (b & 127) << 14;
-	if (b < 128) return val;
-	b = buf[offset.get()];
-	offset.increment();
-	val |= (b & 127) << 21;
-	if (b < 128) return val;
-	b = buf[offset.get()];
-	val |= (b & 15) << 28;
-	return decodeVarintRemainder(val, buf, offset);
-}
-function decodeVarintRemainder(l, buf, offset) {
-	let h;
-	let b;
-	b = buf[offset.get()];
-	offset.increment();
-	h = (b & 112) >> 4;
-	if (b < 128) return h * 4294967296 + (l >>> 0);
-	b = buf[offset.get()];
-	offset.increment();
-	h |= (b & 127) << 3;
-	if (b < 128) return h * 4294967296 + (l >>> 0);
-	b = buf[offset.get()];
-	offset.increment();
-	h |= (b & 127) << 10;
-	if (b < 128) return h * 4294967296 + (l >>> 0);
-	b = buf[offset.get()];
-	offset.increment();
-	h |= (b & 127) << 17;
-	if (b < 128) return h * 4294967296 + (l >>> 0);
-	b = buf[offset.get()];
-	offset.increment();
-	h |= (b & 127) << 24;
-	if (b < 128) return h * 4294967296 + (l >>> 0);
-	b = buf[offset.get()];
-	offset.increment();
-	h |= (b & 1) << 31;
-	if (b < 128) return h * 4294967296 + (l >>> 0);
-	throw new Error("Expected varint not more than 10 bytes");
+function truncatedVarintsError(src, numValues) {
+	return /* @__PURE__ */ new Error(`Unexpected end of buffer while decoding varints (expected ${numValues} values, buffer length ${src.length})`);
 }
 function decodeFastPfor(encodedBytes, expectedValueCount, encodedByteLength, offset) {
 	return decodeFastPforWithWorkspace(encodedBytes, expectedValueCount, encodedByteLength, offset, createFastPforWireDecodeWorkspace(encodedByteLength >>> 2));
@@ -39317,8 +39410,11 @@ var BitVector = class {
 };
 // node_modules/@maplibre/mlt/dist/decoding/unpackNullableUtils.js
 /**
-* Generic unpacking function.
-* Reconstructs the full array by inserting default values at null positions.
+* Reconstructs the full array of a nullable column, placing each value of the compact data stream at the position of
+* its presence bit and the default value at the positions that have none.
+*
+* The presence bits are read a byte at a time, so that eight absent positions cost one comparison and a byte that
+* holds values only visits its set bits.
 *
 * @param dataStream The compact data stream containing only non-null values
 * @param presentBits BitVector indicating which positions have values (null if non-nullable)
@@ -39329,8 +39425,20 @@ function unpackNullable(dataStream, presentBits, defaultValue) {
 	if (!presentBits) return dataStream;
 	const size = presentBits.size();
 	const result = new dataStream.constructor(size);
+	if (defaultValue !== 0 && defaultValue !== 0n) result.fill(defaultValue);
+	const presence = presentBits.getBuffer();
+	const numBytes = size + 7 >> 3;
+	const lastByteMask = 255 >> (numBytes << 3) - size;
 	let counter = 0;
-	for (let i = 0; i < size; i++) result[i] = presentBits.get(i) ? dataStream[counter++] : defaultValue;
+	for (let byteIndex = 0; byteIndex < numBytes; byteIndex++) {
+		const position = byteIndex << 3;
+		let bits = presence[byteIndex] & (byteIndex === numBytes - 1 ? lastByteMask : 255);
+		while (bits !== 0) {
+			const bit = 31 - Math.clz32(bits & -bits);
+			result[position + bit] = dataStream[counter++];
+			bits &= bits - 1;
+		}
+	}
 	return result;
 }
 /**
@@ -39423,7 +39531,7 @@ function decodeUint64sLE(encodedValues, pos, numValues) {
 	return values;
 }
 const TEXT_DECODER_MIN_LENGTH = 12;
-const utf8TextDecoder = new TextDecoder();
+const utf8TextDecoder = new TextDecoder("utf-8", { ignoreBOM: true });
 function decodeString$2(buf, pos, end) {
 	if (end - pos >= TEXT_DECODER_MIN_LENGTH) return utf8TextDecoder.decode(buf.subarray(pos, end));
 	return readUtf8(buf, pos, end);
@@ -39713,8 +39821,7 @@ function getVectorType(streamMetadata, sizeOrNullabilityBuffer, data, offset, va
 		if (isDeltaRleSequenceVarintWidth(data, offset, varintWidth)) return VectorType.SEQUENCE;
 		return streamMetadata.numValues === 1 ? VectorType.CONST : VectorType.FLAT;
 	}
-	const byteOffset = offset.get();
-	const values = new Int32Array(data.buffer, data.byteOffset + byteOffset, 4);
+	const values = decodePhysicalLevelTechnique(data, offset, streamMetadata);
 	offset.set(savedOffset);
 	const zigZagOne = 2;
 	if (values[2] === zigZagOne && values[3] === zigZagOne) return VectorType.SEQUENCE;
@@ -41208,7 +41315,7 @@ function mapScalarType(typeCode) {
 	};
 }
 // node_modules/@maplibre/mlt/dist/metadata/tileset/embeddedTilesetMetadataDecoder.js
-const textDecoder = new TextDecoder();
+const textDecoder = new TextDecoder("utf-8", { ignoreBOM: true });
 const SUPPORTED_COLUMN_TYPES = "0-3(ID), 4(GEOMETRY), 10-29(scalars), 30(STRUCT), 31(MAP)";
 const SUPPORTED_FIELD_TYPES = "10-29(scalars), 30(STRUCT), 31(MAP)";
 /**
@@ -41396,14 +41503,25 @@ function decodeIdColumn(tile, columnMetadata, offset, columnName, idDataStreamMe
 	}
 	throw new Error("Vector type not supported for id column.");
 }
+new TextEncoder();
 const PAGE_SIZE = normalizePageSize(DEFAULT_PAGE_SIZE);
 PAGE_SIZE / 32 * 4;
 3 * PAGE_SIZE / 256 + PAGE_SIZE | 0;
+BigInt(Number.MAX_SAFE_INTEGER);
 // src/source/vector_tile_mlt.ts
+/** Returns a copy of an MLT feature's properties with every `bigint` turned into a `number`. */
+function toNumberProperties(properties) {
+	const result = {};
+	for (const key in properties) {
+		const value = properties[key];
+		result[key] = typeof value === "bigint" ? Number(value) : value;
+	}
+	return result;
+}
 var MLTVectorTileFeature = class {
 	constructor(feature, extent) {
 		this._featureData = feature;
-		this.properties = this._featureData.properties || {};
+		this.properties = toNumberProperties(this._featureData.properties);
 		switch (this._featureData.geometry?.type) {
 			case GEOMETRY_TYPE.POINT:
 			case GEOMETRY_TYPE.MULTIPOINT:
@@ -41547,11 +41665,12 @@ var FeatureIndex = class {
 		if (filterLayerIDs && !layerIDs.some((id) => filterLayerIDs.has(id))) return;
 		const sourceLayerName = this.sourceLayerCoder.decode(sourceLayerIndex);
 		const feature = this.vtLayers[sourceLayerName].feature(featureIndex);
-		if (filter.needGeometry) {
-			const evaluationFeature = toEvaluationFeature(feature, true);
-			if (!filter.filter(new EvaluationParameters(this.tileID.overscaledZ), evaluationFeature, this.tileID.canonical)) return;
-		} else if (!filter.filter(new EvaluationParameters(this.tileID.overscaledZ), feature)) return;
 		const id = this.getId(feature, sourceLayerName);
+		this.setPromotedId(feature, sourceLayerName, id);
+		const canonical = this.tileID.canonical;
+		const filterFeature = filter.needGeometry ? queryEvaluationFeature(feature) : void 0;
+		if (!filter.filter(new EvaluationParameters(this.tileID.overscaledZ), filterFeature ?? feature, canonical)) return;
+		const evaluationFeature = filterFeature ?? queryEvaluationFeature(feature);
 		for (const layerID of layerIDs) {
 			if (filterLayerIDs && !filterLayerIDs.has(layerID)) continue;
 			const styleLayer = styleLayers[layerID];
@@ -41559,8 +41678,8 @@ var FeatureIndex = class {
 			let featureState = {};
 			if (id && sourceFeatureState) featureState = sourceFeatureState.getState(styleLayer.sourceLayer || "_geojsonTileLayer", id);
 			const serializedLayer = { ...serializedLayers[layerID] };
-			serializedLayer.paint = evaluateProperties(serializedLayer.paint, styleLayer.paint, feature, featureState, availableImages);
-			serializedLayer.layout = evaluateProperties(serializedLayer.layout, styleLayer.layout, feature, featureState, availableImages);
+			serializedLayer.paint = evaluateProperties(serializedLayer.paint, styleLayer.paint, evaluationFeature, featureState, canonical, availableImages);
+			serializedLayer.layout = evaluateProperties(serializedLayer.layout, styleLayer.layout, evaluationFeature, featureState, canonical, availableImages);
 			const intersectionZ = !intersectionTest || intersectionTest(feature, styleLayer, featureState);
 			if (!intersectionZ) continue;
 			const geojsonFeature = new GeoJSONFeature(feature, this.z, this.x, this.y, id, worldCoordinateHelper);
@@ -41595,8 +41714,16 @@ var FeatureIndex = class {
 		}
 		return id;
 	}
+	setPromotedId(feature, sourceLayerId, id) {
+		if (this.promoteId && sourceLayerId === "_geojsonTileLayer" && id !== void 0) feature.id = id;
+	}
 };
 register("FeatureIndex", FeatureIndex, { omit: ["rawTileData", "sourceLayerCoder"] });
+/** Supplies geometry to spatial expressions only when the feature contains coordinates. */
+function queryEvaluationFeature(feature) {
+	const evaluated = toEvaluationFeature(feature, true);
+	return evaluated.geometry.some((ring) => ring.length > 0) ? evaluated : feature;
+}
 /**
 * Whether a possibly-evaluated property still has to be evaluated against a feature, as a
 * data-driven one does.
@@ -41615,10 +41742,10 @@ function needsEvaluating(value) {
 * A property the layer does not carry as a possibly-evaluated value, or one that is already a plain
 * value, is passed through as it is.
 */
-function evaluateProperties(serializedProperties, styleLayerProperties, feature, featureState, availableImages) {
+function evaluateProperties(serializedProperties, styleLayerProperties, feature, featureState, canonical, availableImages) {
 	return Object.fromEntries(Object.keys(serializedProperties ?? {}).map((key) => {
 		const value = styleLayerProperties instanceof PossiblyEvaluated ? styleLayerProperties.get(key) : null;
-		return [key, needsEvaluating(value) ? value.evaluate(feature, featureState, void 0, availableImages) : value];
+		return [key, needsEvaluating(value) ? value.evaluate(feature, featureState, canonical, availableImages) : value];
 	}));
 }
 function topDownFeatureComparator(a, b) {
@@ -41945,11 +42072,13 @@ var Tile = class {
 		const end = params.range ? Math.min(layer.length, params.range[1]) : layer.length;
 		for (let i = start; i < end; i++) {
 			const feature = layer.feature(i);
+			const id = featureIndex.getId(feature, sourceLayer);
+			featureIndex.setPromotedId(feature, layer.name, id);
 			if (filter.needGeometry) {
 				const evaluationFeature = toEvaluationFeature(feature, true);
 				if (!filter.filter(parameters, evaluationFeature, this.tileID.canonical)) continue;
 			} else if (!filter.filter(parameters, feature)) continue;
-			const geojsonFeature = new GeoJSONFeature(feature, z, x, y, featureIndex.getId(feature, sourceLayer), params.worldCoordinateHelper);
+			const geojsonFeature = new GeoJSONFeature(feature, z, x, y, id, params.worldCoordinateHelper);
 			geojsonFeature.tile = coord;
 			result.push(geojsonFeature);
 		}
@@ -43478,7 +43607,13 @@ var TileManager = class TileManager extends Evented {
 		} catch (err) {
 			tile.state = "errored";
 			if (err.status !== 404) this._source.fire(new ErrorEvent(ensureError(err), { tile }));
-			else this.update(this.projectedCamera, this.worldCoordinateHelper, this.terrain);
+			else if (this._inViewTiles.getTileById(id) === tile) {
+				this.update(this.projectedCamera, this.worldCoordinateHelper, this.terrain);
+				this._source.fire(new MapSourceDataEvent("data", {
+					tile,
+					coord: tile.tileID
+				}));
+			}
 		}
 	}
 	_unloadTile(tile) {
@@ -43566,7 +43701,7 @@ var TileManager = class TileManager extends Evented {
 			if (tile.selfFading) tile.fadeEndTime = tile.timeAdded + this._rasterFadeDuration;
 		}
 		if (previousState === "expired") tile.refreshedUponExpiration = true;
-		this._setTileReloadTimer(id, tile);
+		if (this._inViewTiles.getTileById(id) === tile) this._setTileReloadTimer(id, tile);
 		if (result?.unmodified) return;
 		if (this.getSource().type === "raster-dem" && tile.dem) backfillDEM(tile, this._inViewTiles);
 		tile.featureStateRevision = -1;
@@ -43809,6 +43944,8 @@ var TileManager = class TileManager extends Evented {
 	* Set tiles to be retained on update of the source. For ideal tiles that do not have data, retain their loaded
 	* children so they can be displayed as substitutes pending load of each ideal tile (to reduce flickering).
 	* If no loaded children are available, fallback to seeking loaded parents as an alternative substitute.
+	* Parents in the out-of-view cache count too, since that cache only holds tiles with data. When zooming out,
+	* the parents are rarely in view.
 	*/
 	_updateRetainedTiles(idealTileIDs, zoom) {
 		const idealTilesWithoutData = /* @__PURE__ */ new Set();
@@ -43828,7 +43965,7 @@ var TileManager = class TileManager extends Evented {
 				if (checked[parentId.key]) break;
 				checked[parentId.key] = true;
 				tile = this.getTile(parentId);
-				if (!tile && parentWasRequested) tile = this._addTile(parentId);
+				if (!tile && (parentWasRequested || this._outOfViewCache.has(parentId))) tile = this._addTile(parentId);
 				if (tile) {
 					const hasData = tile.hasData();
 					if (hasData || !this.map?.cancelPendingTileRequestsWhileZooming || parentWasRequested) retainTileMap[parentId.key] = parentId;
@@ -45455,6 +45592,22 @@ var Placement = class {
 		if (!terrain) return void 0;
 		return (x, y) => terrain.getElevation(tileID, x, y);
 	}
+	/**
+	* Whether a symbol passes its layer's filter for the current pitch and bearing.
+	*
+	* Such a filter can't be applied when the tile is built, since the camera keeps moving, so it runs here on every
+	* placement instead. Zoom is still the tile's zoom, as for any other filter.
+	*/
+	_passesCameraFilter(filter, bucket, symbolInstance) {
+		const { featureIndex, sourceLayerIndex, tileID } = this.retainedQueryData[bucket.bucketInstanceId];
+		const feature = toEvaluationFeature(featureIndex.loadVTLayers()[featureIndex.sourceLayerCoder.decode(sourceLayerIndex)].feature(symbolInstance.featureIndex), filter.needGeometry);
+		const globals = {
+			zoom: tileID.overscaledZ,
+			pitch: this.projectedCamera.pitch,
+			bearing: this.projectedCamera.bearing
+		};
+		return filter.filter(globals, feature, tileID.canonical);
+	}
 	getBucketParts(results, styleLayer, tile, sortAcrossTiles) {
 		const symbolBucket = tile.getBucket(styleLayer);
 		const bucketFeatureIndex = tile.latestFeatureIndex;
@@ -45573,7 +45726,8 @@ var Placement = class {
 			getElevation,
 			simpleProjectionMatrix,
 			seenCrossTileIDs,
-			showCollisionBoxes
+			showCollisionBoxes,
+			filter: bucket.layers[0]._featureFilter
 		};
 		if (zOrderByViewportY) {
 			if (bucketPart.symbolInstanceStart !== 0) throw new Error("bucket.bucketInstanceId should be 0");
@@ -45611,6 +45765,11 @@ var Placement = class {
 		context.heightAnchorGround = symbolInstance.heightGround === 1;
 		if (context.holdingForFade) {
 			this.placements[symbolInstance.crossTileID] = new JointPlacement(false, false, false);
+			return;
+		}
+		if (context.filter.needCamera && !this._passesCameraFilter(context.filter, context.bucket, symbolInstance)) {
+			this.placements[symbolInstance.crossTileID] = new JointPlacement(false, false, false);
+			context.seenCrossTileIDs[symbolInstance.crossTileID] = true;
 			return;
 		}
 		const symbolHeightOffset = symbolInstance.heightOffset;
@@ -46694,10 +46853,19 @@ var CrossTileSymbolIndex = class {
 		for (const layerId in this.layerIndexes) if (!usedLayerMap[layerId]) delete this.layerIndexes[layerId];
 	}
 };
+// src/style/style_state.ts
+/** @internal The state of a style created with `options` that has not started loading. */
+function createStyleState(options = {}) {
+	return {
+		definition: null,
+		options,
+		images: {}
+	};
+}
 // src/shaders/glsl/_prelude.fragment.glsl.g.ts
-var _prelude_fragment_glsl_g_default = "#ifdef GL_ES\nprecision mediump float;\n#else\n#if !defined(lowp)\n#define lowp\n#endif\n#if !defined(mediump)\n#define mediump\n#endif\n#if !defined(highp)\n#define highp\n#endif\n#endif\nout highp vec4 fragColor;layout(std140) uniform ProjectionUBO {highp mat4 u_projection_matrix;highp mat4 u_projection_fallback_matrix;highp vec4 u_projection_tile_mercator_coords;highp vec4 u_projection_clipping_plane;highp vec4 u_projection_tile_origin;highp vec2 u_projection_tile_origin_position;highp float u_projection_transition;highp int u_projection_clip_antimeridian;};layout(std140) uniform FrameUBO {highp vec2 u_units_to_pixels;highp vec2 u_world_size;highp float u_camera_to_center_distance;highp float u_symbol_fade_change;highp float u_aspect_ratio;highp float u_device_pixel_ratio;highp vec2 u_viewport_size;highp vec2 u_pixel_extrude_scale;highp float u_pitch;};\n#ifdef LINE_ELEVATION\nvoid elevated_line_fragment(highp vec2 tile_pos,float lift) {if (tile_pos.x < 0.0 || tile_pos.y < 0.0 || tile_pos.x > 8192.0 || tile_pos.y > 8192.0) discard;\n#ifdef LINE_UNDERGROUND\nif (lift >=0.0) discard;\n#endif\n#ifdef LINE_OVERGROUND\nif (lift < 0.0) discard;\n#endif\n}\n#endif\n#ifdef TILE_FADE\nuniform lowp float u_tile_fade;\n#endif\n#ifdef HORIZON_FADE\nfloat horizon_fade(highp float depth) {return 1.0-smoothstep(2.5,5.0,depth/u_camera_to_center_distance);}\n#endif\n#ifdef SHADING\nuniform highp sampler2DShadow u_sun_shadow;uniform highp vec3 u_sun;uniform sampler2D u_occlusion;uniform highp vec2 u_occlusion_strength;uniform highp vec2 u_ground;uniform vec3 u_shadow_color;uniform sampler2D u_lights;uniform highp vec4 u_light;float sun_shade(highp vec4 p,highp float slope) {if (u_sun.x <=0.0) return 0.0;highp vec3 c=p.xyz/p.w*0.5+0.5;highp vec2 edge=abs(c.xy*2.0-1.0);highp float reach=max(edge.x,edge.y);if (reach >=1.0 || c.z > 1.0) return 0.0;highp float z=c.z-(0.5+1.0*min(slope,4.0))*u_sun.z;highp float d=0.75*u_sun.y;float lit=textureLod(u_sun_shadow,vec3(c.xy+vec2(-d,-d),z),0.0)+textureLod(u_sun_shadow,vec3(c.xy+vec2(d,-d),z),0.0)+textureLod(u_sun_shadow,vec3(c.xy+vec2(-d,d),z),0.0)+textureLod(u_sun_shadow,vec3(c.xy+vec2(d,d),z),0.0);return u_sun.x*(1.0-lit*0.25)*(1.0-smoothstep(0.9,1.0,reach));}float ground_occlusion(highp vec2 uv) {if (u_occlusion_strength.x <=0.0) return 0.0;highp vec2 edge=abs(uv*2.0-1.0);highp float reach=max(edge.x,edge.y);if (reach >=1.0) return 0.0;float near=clamp(2.0*textureLod(u_occlusion,uv,0.0).r,0.0,1.0);return u_occlusion_strength.x*pow(near,u_occlusion_strength.y)*(1.0-smoothstep(0.8,1.0,reach));}vec4 lamp_light(highp vec2 uv) {if (u_light.a <=0.0) return vec4(0.0);highp vec2 edge=abs(uv*2.0-1.0);highp float reach=max(edge.x,edge.y);if (reach >=1.0) return vec4(0.0);vec4 light=textureLod(u_lights,uv,0.0)*(1.0-smoothstep(0.8,1.0,reach));return vec4(light.rgb*u_light.a,light.a);}vec4 ground_shade(highp vec4 sun,highp vec2 occlusion_uv) {float shadow=sun_shade(sun,u_ground.x)*u_ground.y;float occlusion=ground_occlusion(occlusion_uv);vec4 light=lamp_light(occlusion_uv);return vec4(u_shadow_color*shadow+light.rgb+u_light.rgb*light.a,1.0-(1.0-shadow)*(1.0-occlusion));}\n#endif";
+var _prelude_fragment_glsl_g_default = "#ifdef GL_ES\nprecision mediump float;\n#else\n#if !defined(lowp)\n#define lowp\n#endif\n#if !defined(mediump)\n#define mediump\n#endif\n#if !defined(highp)\n#define highp\n#endif\n#endif\nout highp vec4 fragColor;layout(std140) uniform ProjectionUBO {highp mat4 u_projection_matrix;highp mat4 u_projection_fallback_matrix;highp vec4 u_projection_tile_mercator_coords;highp vec4 u_projection_clipping_plane;highp vec4 u_projection_tile_origin;highp vec2 u_projection_tile_origin_position;highp float u_projection_transition;highp int u_projection_clip_antimeridian;};layout(std140) uniform FrameUBO {highp vec2 u_units_to_pixels;highp vec2 u_world_size;highp float u_camera_to_center_distance;highp float u_symbol_fade_change;highp float u_aspect_ratio;highp float u_device_pixel_ratio;highp vec2 u_viewport_size;highp vec2 u_pixel_extrude_scale;highp float u_pitch;};\n#ifdef LINE_ELEVATION\nvoid elevated_line_fragment(highp vec2 tile_pos,float lift) {if (tile_pos.x < 0.0 || tile_pos.y < 0.0 || tile_pos.x > 8192.0 || tile_pos.y > 8192.0) discard;\n#ifdef LINE_UNDERGROUND\nif (lift >=0.0) discard;\n#endif\n#ifdef LINE_OVERGROUND\nif (lift < 0.0) discard;\n#endif\n}\n#endif\n#ifdef LINE_OCCLUDED\nuniform lowp float u_occlusion_opacity;\n#endif\n#ifdef TILE_FADE\nuniform lowp float u_tile_fade;\n#endif\n#ifdef HORIZON_FADE\nfloat horizon_fade(highp float depth) {return 1.0-smoothstep(2.5,5.0,depth/u_camera_to_center_distance);}\n#endif\n#ifdef SHADING\nuniform highp sampler2DShadow u_sun_shadow;uniform highp vec3 u_sun;uniform sampler2D u_occlusion;uniform highp vec2 u_occlusion_strength;uniform highp vec2 u_ground;uniform vec3 u_shadow_color;uniform sampler2D u_lights;uniform highp vec4 u_light;float sun_shade(highp vec4 p,highp float slope) {if (u_sun.x <=0.0) return 0.0;highp vec3 c=p.xyz/p.w*0.5+0.5;highp vec2 edge=abs(c.xy*2.0-1.0);highp float reach=max(edge.x,edge.y);if (reach >=1.0 || c.z > 1.0) return 0.0;highp float z=c.z-(0.5+1.0*min(slope,4.0))*u_sun.z;highp float d=0.75*u_sun.y;float lit=textureLod(u_sun_shadow,vec3(c.xy+vec2(-d,-d),z),0.0)+textureLod(u_sun_shadow,vec3(c.xy+vec2(d,-d),z),0.0)+textureLod(u_sun_shadow,vec3(c.xy+vec2(-d,d),z),0.0)+textureLod(u_sun_shadow,vec3(c.xy+vec2(d,d),z),0.0);return u_sun.x*(1.0-lit*0.25)*(1.0-smoothstep(0.9,1.0,reach));}float ground_occlusion(highp vec2 uv) {if (u_occlusion_strength.x <=0.0) return 0.0;highp vec2 edge=abs(uv*2.0-1.0);highp float reach=max(edge.x,edge.y);if (reach >=1.0) return 0.0;float near=clamp(2.0*textureLod(u_occlusion,uv,0.0).r,0.0,1.0);return u_occlusion_strength.x*pow(near,u_occlusion_strength.y)*(1.0-smoothstep(0.8,1.0,reach));}vec4 lamp_light(highp vec2 uv) {if (u_light.a <=0.0) return vec4(0.0);highp vec2 edge=abs(uv*2.0-1.0);highp float reach=max(edge.x,edge.y);if (reach >=1.0) return vec4(0.0);vec4 light=textureLod(u_lights,uv,0.0)*(1.0-smoothstep(0.8,1.0,reach));return vec4(light.rgb*u_light.a,light.a);}vec4 ground_shade(highp vec4 sun,highp vec2 occlusion_uv) {float shadow=sun_shade(sun,u_ground.x)*u_ground.y;float occlusion=ground_occlusion(occlusion_uv);vec4 light=lamp_light(occlusion_uv);return vec4(u_shadow_color*shadow+light.rgb+u_light.rgb*light.a,1.0-(1.0-shadow)*(1.0-occlusion));}\n#endif";
 // src/shaders/glsl/_prelude.vertex.glsl.g.ts
-var _prelude_vertex_glsl_g_default = "#ifdef GL_ES\nprecision highp float;\n#else\n#if !defined(lowp)\n#define lowp\n#endif\n#if !defined(mediump)\n#define mediump\n#endif\n#if !defined(highp)\n#define highp\n#endif\n#endif\n#define GROUND_CLEARANCE 2.0\nvec2 unpack_float(const float packedValue) {int packedIntValue=int(packedValue);int v0=packedIntValue/256;return vec2(v0,packedIntValue-v0*256);}vec2 unpack_opacity(const uint packedOpacity) {return vec2(float(packedOpacity >> 1u)/127.0,float(packedOpacity & 1u));}vec4 decode_color(const vec2 encodedColor) {return vec4(unpack_float(encodedColor[0])/255.0,unpack_float(encodedColor[1])/255.0\n);}float unpack_mix_vec2(const vec2 packedValue,const float t) {return mix(packedValue[0],packedValue[1],t);}vec4 unpack_mix_color(const vec4 packedColors,const float t) {vec4 minColor=decode_color(vec2(packedColors[0],packedColors[1]));vec4 maxColor=decode_color(vec2(packedColors[2],packedColors[3]));return mix(minColor,maxColor,t);}vec2 get_pattern_pos(const vec2 pixel_coord_upper,const vec2 pixel_coord_lower,const vec2 pattern_size,const float tile_units_to_pixels,const vec2 pos) {vec2 offset=mod(mod(mod(pixel_coord_upper,pattern_size)*256.0,pattern_size)*256.0+pixel_coord_lower,pattern_size);return (tile_units_to_pixels*pos+offset)/pattern_size;}mat3 rotationMatrixFromAxisAngle(vec3 u,float angle) {float c=cos(angle);float s=sin(angle);float c2=1.0-c;return mat3(u.x*u.x*c2+      c,u.x*u.y*c2-u.z*s,u.x*u.z*c2+u.y*s,u.y*u.x*c2+u.z*s,u.y*u.y*c2+    c,u.y*u.z*c2-u.x*s,u.z*u.x*c2-u.y*s,u.z*u.y*c2+u.x*s,u.z*u.z*c2+    c\n);}\n#ifdef TERRAIN3D\nuniform sampler2D u_terrain;uniform highp sampler2D u_depth;layout(std140) uniform TerrainUBO {highp mat4 u_terrain_matrix;highp vec4 u_terrain_unpack;highp float u_terrain_dim;highp float u_terrain_exaggeration;};\n#endif\nconst highp vec4 bitSh=vec4(256.*256.*256.,256.*256.,256.,1.);const highp vec4 bitShifts=vec4(1.)/bitSh;highp float unpack(highp vec4 color) {return dot(color,bitShifts);}highp float depthOpacity(vec3 frag) {\n#ifdef TERRAIN3D\nhighp float d=unpack(texture(u_depth,frag.xy*0.5+0.5))+0.0001-frag.z;return 1.0-max(0.0,min(1.0,-d*500.0));\n#else\nreturn 1.0;\n#endif\n}float calculate_visibility(vec4 pos) {\n#ifdef TERRAIN3D\nvec3 frag=pos.xyz/pos.w;highp float d=depthOpacity(frag);if (d > 0.95) return 1.0;return (d+depthOpacity(frag+vec3(0.0,0.01,0.0)))/2.0;\n#else\nreturn 1.0;\n#endif\n}float ele(ivec2 pos) {\n#ifdef TERRAIN3D\nvec4 rgb=(texelFetch(u_terrain,pos,0)*255.0)*u_terrain_unpack;return rgb.r+rgb.g+rgb.b-u_terrain_unpack.a;\n#else\nreturn 0.0;\n#endif\n}float get_elevation(vec2 pos) {\n#ifdef TERRAIN3D\n#ifdef GLOBE\nif ((pos.y <-32767.5) || (pos.y > 32766.5)) {return 0.0;}\n#endif\nvec2 coord=(u_terrain_matrix*vec4(pos,0.0,1.0)).xy*u_terrain_dim+1.5;vec2 f=fract(coord);ivec2 c=ivec2(floor(coord));ivec2 hi=textureSize(u_terrain,0)-1;float tl=ele(clamp(c,ivec2(0),hi));float tr=ele(clamp(c+ivec2(1,0),ivec2(0),hi));float bl=ele(clamp(c+ivec2(0,1),ivec2(0),hi));float br=ele(clamp(c+ivec2(1,1),ivec2(0),hi));float elevation=mix(mix(tl,tr,f.x),mix(bl,br,f.x),f.y);return elevation*u_terrain_exaggeration;\n#else\nreturn 0.0;\n#endif\n}const float PI=3.141592653589793;\n#define PROJECTION_UBO\nlayout(std140) uniform ProjectionUBO {highp mat4 u_projection_matrix;highp mat4 u_projection_fallback_matrix;highp vec4 u_projection_tile_mercator_coords;highp vec4 u_projection_clipping_plane;highp vec4 u_projection_tile_origin;highp vec2 u_projection_tile_origin_position;highp float u_projection_transition;highp int u_projection_clip_antimeridian;};layout(std140) uniform FrameUBO {highp vec2 u_units_to_pixels;highp vec2 u_world_size;highp float u_camera_to_center_distance;highp float u_symbol_fade_change;highp float u_aspect_ratio;highp float u_device_pixel_ratio;highp vec2 u_viewport_size;highp vec2 u_pixel_extrude_scale;highp float u_pitch;};\n#ifdef HORIZON_FADE\nfloat horizon_fade(highp float depth) {return 1.0-smoothstep(2.5,5.0,depth/u_camera_to_center_distance);}\n#endif";
+var _prelude_vertex_glsl_g_default = "#ifdef GL_ES\nprecision highp float;\n#else\n#if !defined(lowp)\n#define lowp\n#endif\n#if !defined(mediump)\n#define mediump\n#endif\n#if !defined(highp)\n#define highp\n#endif\n#endif\n#define GROUND_CLEARANCE 2.0\nvec2 unpack_float(const float packedValue) {int packedIntValue=int(packedValue);int v0=packedIntValue/256;return vec2(v0,packedIntValue-v0*256);}vec2 unpack_opacity(const uint packedOpacity) {return vec2(float(packedOpacity >> 1u)/127.0,float(packedOpacity & 1u));}vec4 decode_color(const vec2 encodedColor) {return vec4(unpack_float(encodedColor[0])/255.0,unpack_float(encodedColor[1])/255.0\n);}float unpack_mix_vec2(const vec2 packedValue,const float t) {return mix(packedValue[0],packedValue[1],t);}vec4 unpack_mix_color(const vec4 packedColors,const float t) {vec4 minColor=decode_color(vec2(packedColors[0],packedColors[1]));vec4 maxColor=decode_color(vec2(packedColors[2],packedColors[3]));return mix(minColor,maxColor,t);}vec2 get_pattern_pos(const vec2 pixel_coord_upper,const vec2 pixel_coord_lower,const vec2 pattern_size,const float tile_units_to_pixels,const vec2 pos) {vec2 offset=mod(mod(mod(pixel_coord_upper,pattern_size)*256.0,pattern_size)*256.0+pixel_coord_lower,pattern_size);return (tile_units_to_pixels*pos+offset)/pattern_size;}mat3 rotationMatrixFromAxisAngle(vec3 u,float angle) {float c=cos(angle);float s=sin(angle);float c2=1.0-c;return mat3(u.x*u.x*c2+      c,u.x*u.y*c2-u.z*s,u.x*u.z*c2+u.y*s,u.y*u.x*c2+u.z*s,u.y*u.y*c2+    c,u.y*u.z*c2-u.x*s,u.z*u.x*c2-u.y*s,u.z*u.y*c2+u.x*s,u.z*u.z*c2+    c\n);}\n#ifdef TERRAIN3D\nuniform sampler2D u_terrain;uniform highp sampler2D u_depth;layout(std140) uniform TerrainUBO {highp mat4 u_terrain_matrix;highp vec4 u_terrain_unpack;highp float u_terrain_dim;highp float u_terrain_exaggeration;};\n#endif\nconst highp vec4 bitSh=vec4(256.*256.*256.,256.*256.,256.,1.);const highp vec4 bitShifts=vec4(1.)/bitSh;highp float unpack(highp vec4 color) {return dot(color,bitShifts);}highp float depthOpacity(vec3 frag) {\n#ifdef TERRAIN3D\nhighp float d=unpack(texture(u_depth,frag.xy*0.5+0.5))+0.0001-frag.z;return 1.0-max(0.0,min(1.0,-d*500.0));\n#else\nreturn 1.0;\n#endif\n}float calculate_visibility(vec4 pos) {\n#ifdef TERRAIN3D\nvec3 frag=pos.xyz/pos.w;highp float d=depthOpacity(frag);if (d > 0.95) return 1.0;return (d+depthOpacity(frag+vec3(0.0,0.01,0.0)))/2.0;\n#else\nreturn 1.0;\n#endif\n}float ele(ivec2 pos) {\n#ifdef TERRAIN3D\nvec4 rgb=(texelFetch(u_terrain,pos,0)*255.0)*u_terrain_unpack;return rgb.r+rgb.g+rgb.b-u_terrain_unpack.a;\n#else\nreturn 0.0;\n#endif\n}float get_elevation(vec2 pos) {\n#ifdef TERRAIN3D\n#ifdef GLOBE\nif ((pos.y <-32767.5) || (pos.y > 32766.5)) {return 0.0;}\n#endif\nvec2 coord=(u_terrain_matrix*vec4(pos,0.0,1.0)).xy*u_terrain_dim+1.5;vec2 f=fract(coord);ivec2 c=ivec2(floor(coord));ivec2 hi=textureSize(u_terrain,0)-1;float tl=ele(clamp(c,ivec2(0),hi));float tr=ele(clamp(c+ivec2(1,0),ivec2(0),hi));float bl=ele(clamp(c+ivec2(0,1),ivec2(0),hi));float br=ele(clamp(c+ivec2(1,1),ivec2(0),hi));float elevation=mix(mix(tl,tr,f.x),mix(bl,br,f.x),f.y);return elevation*u_terrain_exaggeration;\n#else\nreturn 0.0;\n#endif\n}const float PI=3.141592653589793;\n#define PROJECTION_UBO\nlayout(std140) uniform ProjectionUBO {highp mat4 u_projection_matrix;highp mat4 u_projection_fallback_matrix;highp vec4 u_projection_tile_mercator_coords;highp vec4 u_projection_clipping_plane;highp vec4 u_projection_tile_origin;highp vec2 u_projection_tile_origin_position;highp float u_projection_transition;highp int u_projection_clip_antimeridian;};layout(std140) uniform FrameUBO {highp vec2 u_units_to_pixels;highp vec2 u_world_size;highp float u_camera_to_center_distance;highp float u_symbol_fade_change;highp float u_aspect_ratio;highp float u_device_pixel_ratio;highp vec2 u_viewport_size;highp vec2 u_pixel_extrude_scale;highp float u_pitch;};\n#ifdef LINE_ELEVATION\n#ifdef LINE_GROUND\n#define line_elevation(ground) (ground)\n#else\n#define line_elevation(ground) (a_elevation.x*u_terrain_exaggeration+a_elevation.y*(ground))\n#endif\n#endif\n#ifdef HORIZON_FADE\nfloat horizon_fade(highp float depth) {return 1.0-smoothstep(2.5,5.0,depth/u_camera_to_center_distance);}\n#endif";
 // src/shaders/glsl/background.fragment.glsl.g.ts
 var background_fragment_glsl_g_default = "uniform vec4 u_color;uniform float u_opacity;void main() {fragColor=u_color*u_opacity;\n#ifdef OVERDRAW_INSPECTOR\nfragColor=vec4(1.0);\n#endif\n}";
 // src/shaders/glsl/background.vertex.glsl.g.ts
@@ -46785,7 +46953,7 @@ var hillshade_fragment_glsl_g_default = "uniform sampler2D u_image;in highp vec2
 // src/shaders/glsl/hillshade.vertex.glsl.g.ts
 var hillshade_vertex_glsl_g_default = "uniform mat4 u_matrix;layout(location=0) in vec2 a_pos;out vec2 v_pos;void main() {gl_Position=projectTile(a_pos,a_pos);v_pos=a_pos/8192.0;if (a_pos.y <-32767.5) {v_pos.y=0.0;}if (a_pos.y > 32766.5) {v_pos.y=1.0;}}";
 // src/shaders/glsl/line.fragment.glsl.g.ts
-var line_fragment_glsl_g_default = "in vec2 v_width2;in vec2 v_normal;in float v_gamma_scale;\n#ifdef GLOBE\nin float v_depth;\n#endif\n#pragma maplibre: define highp vec4 color\n#pragma maplibre: define lowp float blur\n#pragma maplibre: define lowp float opacity\n#ifdef LINE_ELEVATION\nin highp vec2 v_tile_pos;in float v_lift;\n#endif\nvoid main() {\n#ifdef LINE_ELEVATION\nelevated_line_fragment(v_tile_pos,v_lift);\n#endif\n#pragma maplibre: initialize highp vec4 color\n#pragma maplibre: initialize lowp float blur\n#pragma maplibre: initialize lowp float opacity\nclipAntimeridian();float dist=length(v_normal)*v_width2.s;float blur2=(blur+1.0/u_device_pixel_ratio)*v_gamma_scale;float alpha=clamp(min(dist-(v_width2.t-blur2),v_width2.s-dist)/blur2,0.0,1.0);fragColor=color*(alpha*opacity);\n#ifdef GLOBE\nif (v_depth > 1.0) {discard;}\n#endif\n#ifdef HORIZON_FADE\nfragColor*=horizon_fade(1.0/gl_FragCoord.w);\n#endif\n#ifdef TILE_FADE\nfragColor*=u_tile_fade;\n#endif\n#ifdef OVERDRAW_INSPECTOR\nfragColor=vec4(1.0);\n#endif\n}";
+var line_fragment_glsl_g_default = "in vec2 v_width2;in vec2 v_normal;in float v_gamma_scale;\n#ifdef GLOBE\nin float v_depth;\n#endif\n#pragma maplibre: define highp vec4 color\n#pragma maplibre: define lowp float blur\n#pragma maplibre: define lowp float opacity\n#ifdef LINE_ELEVATION\nin highp vec2 v_tile_pos;in float v_lift;\n#endif\nvoid main() {\n#ifdef LINE_ELEVATION\nelevated_line_fragment(v_tile_pos,v_lift);\n#endif\n#pragma maplibre: initialize highp vec4 color\n#pragma maplibre: initialize lowp float blur\n#pragma maplibre: initialize lowp float opacity\nclipAntimeridian();float dist=length(v_normal)*v_width2.s;float blur2=(blur+1.0/u_device_pixel_ratio)*v_gamma_scale;float alpha=clamp(min(dist-(v_width2.t-blur2),v_width2.s-dist)/blur2,0.0,1.0);fragColor=color*(alpha*opacity);\n#ifdef GLOBE\nif (v_depth > 1.0) {discard;}\n#endif\n#ifdef HORIZON_FADE\nfragColor*=horizon_fade(1.0/gl_FragCoord.w);\n#endif\n#ifdef TILE_FADE\nfragColor*=u_tile_fade;\n#endif\n#ifdef LINE_OCCLUDED\nfragColor*=u_occlusion_opacity;\n#endif\n#ifdef OVERDRAW_INSPECTOR\nfragColor=vec4(1.0);\n#endif\n}";
 // src/shaders/shaders.ts
 const shaders = {
 	prelude: prepare(_prelude_fragment_glsl_g_default, _prelude_vertex_glsl_g_default),
@@ -46813,22 +46981,23 @@ const shaders = {
 	shadingBlur: prepare(shading_blur_fragment_glsl_g_default, shading_blur_vertex_glsl_g_default),
 	hillshadePrepare: prepare(hillshade_prepare_fragment_glsl_g_default, hillshade_prepare_vertex_glsl_g_default),
 	hillshade: prepare(hillshade_fragment_glsl_g_default, hillshade_vertex_glsl_g_default),
-	line: prepare(line_fragment_glsl_g_default, "\n#define scale 0.015873016\nlayout(location=0) in ivec2 a_pos_normal;layout(location=1) in uvec4 a_data;layout(location=2) in vec2 a_offset_normal;uniform vec2 u_translation;uniform mediump float u_ratio;out vec2 v_normal;out vec2 v_width2;out float v_gamma_scale;\n#ifdef LINE_ELEVATION\nin vec4 a_elevation;out highp vec2 v_tile_pos;out float v_lift;\n#ifdef GLOBE\n#define ELEVATION_DEPTH_BIAS (2.0+10000.0*u_projection_transition)\n#else\n#define ELEVATION_DEPTH_BIAS 2.0\n#endif\n#endif\nout highp float v_linesofar;\n#ifdef GLOBE\nout float v_depth;\n#endif\n#pragma maplibre: define highp vec4 color\n#pragma maplibre: define lowp float blur\n#pragma maplibre: define lowp float opacity\n#pragma maplibre: define mediump float gapwidth\n#pragma maplibre: define lowp float offset\n#pragma maplibre: define mediump float width\n#ifdef LINE_VIEWPORT\nvec4 viewport_extrusion(vec2 centre,float elevation,vec2 tangent,vec2 v,vec4 projected) {vec2 normal=vec2(-tangent.y,tangent.x);vec4 ahead=projectTileFor3D(centre+tangent*8.0,elevation);vec4 beside=projectTileFor3D(centre+normal*8.0,elevation);vec2 at=projected.xy/projected.w;vec2 along=normalize((ahead.xy/ahead.w-at)*u_viewport_size);vec2 across=vec2(-along.y,along.x);across*=sign(dot(across,(beside.xy/beside.w-at)*u_viewport_size));vec2 pixels=dot(v,normal)*across+dot(v,tangent)*along;return vec4(pixels*2.0/u_viewport_size*projected.w,0.0,0.0);}\n#endif\nvoid main() {\n#pragma maplibre: initialize highp vec4 color\n#pragma maplibre: initialize lowp float blur\n#pragma maplibre: initialize lowp float opacity\n#pragma maplibre: initialize mediump float gapwidth\n#pragma maplibre: initialize lowp float offset\n#pragma maplibre: initialize mediump float width\nif (opacity < 0.01) {gl_Position=vec4(-2.0,-2.0,-2.0,1.0);return;}float ANTIALIASING=1.0/u_device_pixel_ratio/2.0;vec2 a_extrude=vec2(ivec2(a_data.xy)-128);v_linesofar=float((a_data.z >> 2u)+a_data.w*64u)*2.0;vec2 pos=vec2(a_pos_normal >> 1);mediump vec2 normal=vec2(a_pos_normal & 1);normal.y=normal.y*2.0-1.0;v_normal=normal;gapwidth=gapwidth/2.0;float halfwidth=width/2.0;offset=-1.0*offset;float inset=gapwidth+(gapwidth > 0.0 ? ANTIALIASING : 0.0);float outset=gapwidth+halfwidth*(gapwidth > 0.0 ? 2.0 : 1.0)+(halfwidth==0.0 ? 0.0 : ANTIALIASING);mediump vec2 dist=outset*a_extrude*scale;mediump vec2 offset2=offset*a_offset_normal*scale*normal.y;float adjustedThickness=projectLineThickness(pos.y);vec2 line_pos=pos+offset2/u_ratio*adjustedThickness+u_translation;vec2 edge_pos=line_pos+dist/u_ratio*adjustedThickness;\n#ifdef LINE_ELEVATION\nfloat ground=get_elevation(pos);float elevation=a_elevation.x*u_terrain_exaggeration+a_elevation.y*ground;\n#ifdef LINE_VIEWPORT\nvec2 centre=pos+u_translation;vec4 projected_no_extrude=projectTileFor3D(centre,elevation);vec4 projected_with_extrude=projected_no_extrude+viewport_extrusion(centre,elevation,a_elevation.zw,offset2+dist,projected_no_extrude);vec4 depth_at=projectTileFor3D(centre,elevation+ELEVATION_DEPTH_BIAS);v_tile_pos=centre;\n#else\nvec4 projected_no_extrude=projectTileFor3D(line_pos,elevation);vec4 projected_with_extrude=projectTileFor3D(edge_pos,elevation);vec4 depth_at=projectTileFor3D(edge_pos,elevation+ELEVATION_DEPTH_BIAS);v_tile_pos=edge_pos;\n#endif\ngl_Position=vec4(projected_with_extrude.xy,depth_at.z/depth_at.w*projected_with_extrude.w,projected_with_extrude.w);v_lift=elevation-ground;\n#else\nvec4 projected_no_extrude=projectTile(line_pos);vec4 projected_with_extrude=projectTile(edge_pos);gl_Position=projected_with_extrude;\n#endif\n#ifdef GLOBE\nv_depth=gl_Position.z/gl_Position.w;\n#endif\n#if (!defined(LINE_ELEVATION) && defined TERRAIN3D) || defined LINE_VIEWPORT\nv_gamma_scale=1.0;\n#else\nfloat extrude_length_without_perspective=length(dist);float extrude_length_with_perspective=length((projected_with_extrude.xy-projected_no_extrude.xy)/projected_with_extrude.w*u_units_to_pixels);v_gamma_scale=extrude_length_without_perspective/extrude_length_with_perspective;\n#endif\nv_width2=vec2(outset,inset);}"),
-	lineVariableOffset: prepare(line_fragment_glsl_g_default, "\n#define scale 0.015873016\nlayout(location=0) in ivec2 a_pos_normal;layout(location=1) in uvec4 a_data;layout(location=2) in vec2 a_offset_normal;layout(location=3) in float a_line_offset;uniform vec2 u_translation;uniform mediump float u_ratio;out vec2 v_normal;out vec2 v_width2;out float v_gamma_scale;\n#ifdef LINE_ELEVATION\nin vec4 a_elevation;out highp vec2 v_tile_pos;out float v_lift;\n#ifdef GLOBE\n#define ELEVATION_DEPTH_BIAS (2.0+10000.0*u_projection_transition)\n#else\n#define ELEVATION_DEPTH_BIAS 2.0\n#endif\n#endif\nout highp float v_linesofar;\n#ifdef GLOBE\nout float v_depth;\n#endif\n#pragma maplibre: define highp vec4 color\n#pragma maplibre: define lowp float blur\n#pragma maplibre: define lowp float opacity\n#pragma maplibre: define mediump float gapwidth\n#pragma maplibre: define lowp float offset\n#pragma maplibre: define mediump float width\n#ifdef LINE_VIEWPORT\nvec4 viewport_extrusion(vec2 centre,float elevation,vec2 tangent,vec2 v,vec4 projected) {vec2 normal=vec2(-tangent.y,tangent.x);vec4 ahead=projectTileFor3D(centre+tangent*8.0,elevation);vec4 beside=projectTileFor3D(centre+normal*8.0,elevation);vec2 at=projected.xy/projected.w;vec2 along=normalize((ahead.xy/ahead.w-at)*u_viewport_size);vec2 across=vec2(-along.y,along.x);across*=sign(dot(across,(beside.xy/beside.w-at)*u_viewport_size));vec2 pixels=dot(v,normal)*across+dot(v,tangent)*along;return vec4(pixels*2.0/u_viewport_size*projected.w,0.0,0.0);}\n#endif\nvoid main() {\n#pragma maplibre: initialize highp vec4 color\n#pragma maplibre: initialize lowp float blur\n#pragma maplibre: initialize lowp float opacity\n#pragma maplibre: initialize mediump float gapwidth\n#pragma maplibre: initialize lowp float offset\n#pragma maplibre: initialize mediump float width\noffset=a_line_offset;if (opacity < 0.01) {gl_Position=vec4(-2.0,-2.0,-2.0,1.0);return;}float ANTIALIASING=1.0/u_device_pixel_ratio/2.0;vec2 a_extrude=vec2(ivec2(a_data.xy)-128);v_linesofar=float((a_data.z >> 2u)+a_data.w*64u)*2.0;vec2 pos=vec2(a_pos_normal >> 1);mediump vec2 normal=vec2(a_pos_normal & 1);normal.y=normal.y*2.0-1.0;v_normal=normal;gapwidth=gapwidth/2.0;float halfwidth=width/2.0;offset=-1.0*offset;float inset=gapwidth+(gapwidth > 0.0 ? ANTIALIASING : 0.0);float outset=gapwidth+halfwidth*(gapwidth > 0.0 ? 2.0 : 1.0)+(halfwidth==0.0 ? 0.0 : ANTIALIASING);mediump vec2 dist=outset*a_extrude*scale;mediump vec2 offset2=offset*a_offset_normal*scale*normal.y;float adjustedThickness=projectLineThickness(pos.y);vec2 line_pos=pos+offset2/u_ratio*adjustedThickness+u_translation;vec2 edge_pos=line_pos+dist/u_ratio*adjustedThickness;\n#ifdef LINE_ELEVATION\nfloat ground=get_elevation(pos);float elevation=a_elevation.x*u_terrain_exaggeration+a_elevation.y*ground;\n#ifdef LINE_VIEWPORT\nvec2 centre=pos+u_translation;vec4 projected_no_extrude=projectTileFor3D(centre,elevation);vec4 projected_with_extrude=projected_no_extrude+viewport_extrusion(centre,elevation,a_elevation.zw,offset2+dist,projected_no_extrude);vec4 depth_at=projectTileFor3D(centre,elevation+ELEVATION_DEPTH_BIAS);v_tile_pos=centre;\n#else\nvec4 projected_no_extrude=projectTileFor3D(line_pos,elevation);vec4 projected_with_extrude=projectTileFor3D(edge_pos,elevation);vec4 depth_at=projectTileFor3D(edge_pos,elevation+ELEVATION_DEPTH_BIAS);v_tile_pos=edge_pos;\n#endif\ngl_Position=vec4(projected_with_extrude.xy,depth_at.z/depth_at.w*projected_with_extrude.w,projected_with_extrude.w);v_lift=elevation-ground;\n#else\nvec4 projected_no_extrude=projectTile(line_pos);vec4 projected_with_extrude=projectTile(edge_pos);gl_Position=projected_with_extrude;\n#endif\n#ifdef GLOBE\nv_depth=gl_Position.z/gl_Position.w;\n#endif\n#if (!defined(LINE_ELEVATION) && defined TERRAIN3D) || defined LINE_VIEWPORT\nv_gamma_scale=1.0;\n#else\nfloat extrude_length_without_perspective=length(dist);float extrude_length_with_perspective=length((projected_with_extrude.xy-projected_no_extrude.xy)/projected_with_extrude.w*u_units_to_pixels);v_gamma_scale=extrude_length_without_perspective/extrude_length_with_perspective;\n#endif\nv_width2=vec2(outset,inset);}"),
-	lineGradient: prepare("uniform sampler2D u_image;in vec2 v_width2;in vec2 v_normal;in float v_gamma_scale;in highp vec2 v_uv;\n#ifdef GLOBE\nin float v_depth;\n#endif\n#pragma maplibre: define lowp float blur\n#pragma maplibre: define lowp float opacity\n#ifdef LINE_ELEVATION\nin highp vec2 v_tile_pos;in float v_lift;\n#endif\nvoid main() {\n#ifdef LINE_ELEVATION\nelevated_line_fragment(v_tile_pos,v_lift);\n#endif\n#pragma maplibre: initialize lowp float blur\n#pragma maplibre: initialize lowp float opacity\nclipAntimeridian();float dist=length(v_normal)*v_width2.s;float blur2=(blur+1.0/u_device_pixel_ratio)*v_gamma_scale;float alpha=clamp(min(dist-(v_width2.t-blur2),v_width2.s-dist)/blur2,0.0,1.0);vec4 color=texture(u_image,v_uv);fragColor=color*(alpha*opacity);\n#ifdef GLOBE\nif (v_depth > 1.0) {discard;}\n#endif\n#ifdef HORIZON_FADE\nfragColor*=horizon_fade(1.0/gl_FragCoord.w);\n#endif\n#ifdef TILE_FADE\nfragColor*=u_tile_fade;\n#endif\n#ifdef OVERDRAW_INSPECTOR\nfragColor=vec4(1.0);\n#endif\n}", "\n#define scale 0.015873016\nlayout(location=0) in ivec2 a_pos_normal;layout(location=1) in uvec4 a_data;layout(location=2) in vec2 a_offset_normal;layout(location=3) in float a_uv_x;layout(location=4) in float a_split_index;uniform vec2 u_translation;uniform mediump float u_ratio;uniform float u_image_height;out vec2 v_normal;out vec2 v_width2;out float v_gamma_scale;\n#ifdef LINE_ELEVATION\nin vec4 a_elevation;out highp vec2 v_tile_pos;out float v_lift;\n#ifdef GLOBE\n#define ELEVATION_DEPTH_BIAS (2.0+10000.0*u_projection_transition)\n#else\n#define ELEVATION_DEPTH_BIAS 2.0\n#endif\n#endif\nout highp vec2 v_uv;\n#ifdef GLOBE\nout float v_depth;\n#endif\n#pragma maplibre: define lowp float blur\n#pragma maplibre: define lowp float opacity\n#pragma maplibre: define mediump float gapwidth\n#pragma maplibre: define lowp float offset\n#pragma maplibre: define mediump float width\n#ifdef LINE_VIEWPORT\nvec4 viewport_extrusion(vec2 centre,float elevation,vec2 tangent,vec2 v,vec4 projected) {vec2 normal=vec2(-tangent.y,tangent.x);vec4 ahead=projectTileFor3D(centre+tangent*8.0,elevation);vec4 beside=projectTileFor3D(centre+normal*8.0,elevation);vec2 at=projected.xy/projected.w;vec2 along=normalize((ahead.xy/ahead.w-at)*u_viewport_size);vec2 across=vec2(-along.y,along.x);across*=sign(dot(across,(beside.xy/beside.w-at)*u_viewport_size));vec2 pixels=dot(v,normal)*across+dot(v,tangent)*along;return vec4(pixels*2.0/u_viewport_size*projected.w,0.0,0.0);}\n#endif\nvoid main() {\n#pragma maplibre: initialize lowp float blur\n#pragma maplibre: initialize lowp float opacity\n#pragma maplibre: initialize mediump float gapwidth\n#pragma maplibre: initialize lowp float offset\n#pragma maplibre: initialize mediump float width\nif (opacity < 0.01) {gl_Position=vec4(-2.0,-2.0,-2.0,1.0);return;}float ANTIALIASING=1.0/u_device_pixel_ratio/2.0;vec2 a_extrude=vec2(ivec2(a_data.xy)-128);highp float texel_height=1.0/u_image_height;highp float half_texel_height=0.5*texel_height;v_uv=vec2(a_uv_x,a_split_index*texel_height-half_texel_height);vec2 pos=vec2(a_pos_normal >> 1);mediump vec2 normal=vec2(a_pos_normal & 1);normal.y=normal.y*2.0-1.0;v_normal=normal;gapwidth=gapwidth/2.0;float halfwidth=width/2.0;offset=-1.0*offset;float inset=gapwidth+(gapwidth > 0.0 ? ANTIALIASING : 0.0);float outset=gapwidth+halfwidth*(gapwidth > 0.0 ? 2.0 : 1.0)+(halfwidth==0.0 ? 0.0 : ANTIALIASING);mediump vec2 dist=outset*a_extrude*scale;mediump vec2 offset2=offset*a_offset_normal*scale*normal.y;float adjustedThickness=projectLineThickness(pos.y);vec2 line_pos=pos+offset2/u_ratio*adjustedThickness+u_translation;vec2 edge_pos=line_pos+dist/u_ratio*adjustedThickness;\n#ifdef LINE_ELEVATION\nfloat ground=get_elevation(pos);float elevation=a_elevation.x*u_terrain_exaggeration+a_elevation.y*ground;\n#ifdef LINE_VIEWPORT\nvec2 centre=pos+u_translation;vec4 projected_no_extrude=projectTileFor3D(centre,elevation);vec4 projected_with_extrude=projected_no_extrude+viewport_extrusion(centre,elevation,a_elevation.zw,offset2+dist,projected_no_extrude);vec4 depth_at=projectTileFor3D(centre,elevation+ELEVATION_DEPTH_BIAS);v_tile_pos=centre;\n#else\nvec4 projected_no_extrude=projectTileFor3D(line_pos,elevation);vec4 projected_with_extrude=projectTileFor3D(edge_pos,elevation);vec4 depth_at=projectTileFor3D(edge_pos,elevation+ELEVATION_DEPTH_BIAS);v_tile_pos=edge_pos;\n#endif\ngl_Position=vec4(projected_with_extrude.xy,depth_at.z/depth_at.w*projected_with_extrude.w,projected_with_extrude.w);v_lift=elevation-ground;\n#else\nvec4 projected_no_extrude=projectTile(line_pos);vec4 projected_with_extrude=projectTile(edge_pos);gl_Position=projected_with_extrude;\n#endif\n#ifdef GLOBE\nv_depth=gl_Position.z/gl_Position.w;\n#endif\n#if (!defined(LINE_ELEVATION) && defined TERRAIN3D) || defined LINE_VIEWPORT\nv_gamma_scale=1.0;\n#else\nfloat extrude_length_without_perspective=length(dist);float extrude_length_with_perspective=length((projected_with_extrude.xy-projected_no_extrude.xy)/projected_with_extrude.w*u_units_to_pixels);v_gamma_scale=extrude_length_without_perspective/extrude_length_with_perspective;\n#endif\nv_width2=vec2(outset,inset);}"),
-	linePattern: prepare("#ifdef GL_ES\nprecision highp float;\n#endif\nuniform vec2 u_texsize;uniform float u_fade;uniform mediump vec3 u_scale;uniform sampler2D u_image;in vec2 v_normal;in vec2 v_width2;in float v_linesofar;in float v_gamma_scale;in float v_width;\n#ifdef GLOBE\nin float v_depth;\n#endif\n#pragma maplibre: define lowp vec4 pattern_from\n#pragma maplibre: define lowp vec4 pattern_to\n#pragma maplibre: define lowp float pixel_ratio_from\n#pragma maplibre: define lowp float pixel_ratio_to\n#pragma maplibre: define lowp float blur\n#pragma maplibre: define lowp float opacity\n#ifdef LINE_ELEVATION\nin highp vec2 v_tile_pos;in float v_lift;\n#endif\nvoid main() {\n#ifdef LINE_ELEVATION\nelevated_line_fragment(v_tile_pos,v_lift);\n#endif\n#pragma maplibre: initialize mediump vec4 pattern_from\n#pragma maplibre: initialize mediump vec4 pattern_to\n#pragma maplibre: initialize lowp float pixel_ratio_from\n#pragma maplibre: initialize lowp float pixel_ratio_to\n#pragma maplibre: initialize lowp float blur\n#pragma maplibre: initialize lowp float opacity\nclipAntimeridian();vec2 pattern_tl_a=pattern_from.xy;vec2 pattern_br_a=pattern_from.zw;vec2 pattern_tl_b=pattern_to.xy;vec2 pattern_br_b=pattern_to.zw;float tileZoomRatio=u_scale.x;float fromScale=u_scale.y;float toScale=u_scale.z;vec2 display_size_a=(pattern_br_a-pattern_tl_a)/pixel_ratio_from;vec2 display_size_b=(pattern_br_b-pattern_tl_b)/pixel_ratio_to;vec2 pattern_size_a=vec2(display_size_a.x*fromScale/tileZoomRatio,display_size_a.y);vec2 pattern_size_b=vec2(display_size_b.x*toScale/tileZoomRatio,display_size_b.y);float aspect_a=display_size_a.y/v_width;float aspect_b=display_size_b.y/v_width;float dist=length(v_normal)*v_width2.s;float blur2=(blur+1.0/u_device_pixel_ratio)*v_gamma_scale;float alpha=clamp(min(dist-(v_width2.t-blur2),v_width2.s-dist)/blur2,0.0,1.0);float x_a=mod(v_linesofar/pattern_size_a.x*aspect_a,1.0);float x_b=mod(v_linesofar/pattern_size_b.x*aspect_b,1.0);float y=0.5*v_normal.y+0.5;vec2 texel_size=1.0/u_texsize;vec2 pos_a=mix(pattern_tl_a*texel_size-texel_size,pattern_br_a*texel_size+texel_size,vec2(x_a,y));vec2 pos_b=mix(pattern_tl_b*texel_size-texel_size,pattern_br_b*texel_size+texel_size,vec2(x_b,y));vec4 color=mix(texture(u_image,pos_a),texture(u_image,pos_b),u_fade);fragColor=color*alpha*opacity;\n#ifdef GLOBE\nif (v_depth > 1.0) {discard;}\n#endif\n#ifdef HORIZON_FADE\nfragColor*=horizon_fade(1.0/gl_FragCoord.w);\n#endif\n#ifdef TILE_FADE\nfragColor*=u_tile_fade;\n#endif\n#ifdef OVERDRAW_INSPECTOR\nfragColor=vec4(1.0);\n#endif\n}", "\n#define scale 0.015873016\n#define LINE_DISTANCE_SCALE 2.0\nlayout(location=0) in ivec2 a_pos_normal;layout(location=1) in uvec4 a_data;layout(location=2) in vec2 a_offset_normal;uniform vec2 u_translation;uniform mediump float u_ratio;out vec2 v_normal;out vec2 v_width2;out float v_linesofar;out float v_gamma_scale;\n#ifdef LINE_ELEVATION\nin vec4 a_elevation;out highp vec2 v_tile_pos;out float v_lift;\n#ifdef GLOBE\n#define ELEVATION_DEPTH_BIAS (2.0+10000.0*u_projection_transition)\n#else\n#define ELEVATION_DEPTH_BIAS 2.0\n#endif\n#endif\nout float v_width;\n#ifdef GLOBE\nout float v_depth;\n#endif\n#pragma maplibre: define lowp float blur\n#pragma maplibre: define lowp float opacity\n#pragma maplibre: define lowp float offset\n#pragma maplibre: define mediump float gapwidth\n#pragma maplibre: define mediump float width\n#pragma maplibre: define lowp float floorwidth\n#pragma maplibre: define lowp vec4 pattern_from\n#pragma maplibre: define lowp vec4 pattern_to\n#pragma maplibre: define lowp float pixel_ratio_from\n#pragma maplibre: define lowp float pixel_ratio_to\n#ifdef LINE_VIEWPORT\nvec4 viewport_extrusion(vec2 centre,float elevation,vec2 tangent,vec2 v,vec4 projected) {vec2 normal=vec2(-tangent.y,tangent.x);vec4 ahead=projectTileFor3D(centre+tangent*8.0,elevation);vec4 beside=projectTileFor3D(centre+normal*8.0,elevation);vec2 at=projected.xy/projected.w;vec2 along=normalize((ahead.xy/ahead.w-at)*u_viewport_size);vec2 across=vec2(-along.y,along.x);across*=sign(dot(across,(beside.xy/beside.w-at)*u_viewport_size));vec2 pixels=dot(v,normal)*across+dot(v,tangent)*along;return vec4(pixels*2.0/u_viewport_size*projected.w,0.0,0.0);}\n#endif\nvoid main() {\n#pragma maplibre: initialize lowp float blur\n#pragma maplibre: initialize lowp float opacity\n#pragma maplibre: initialize lowp float offset\n#pragma maplibre: initialize mediump float gapwidth\n#pragma maplibre: initialize mediump float width\n#pragma maplibre: initialize lowp float floorwidth\n#pragma maplibre: initialize mediump vec4 pattern_from\n#pragma maplibre: initialize mediump vec4 pattern_to\n#pragma maplibre: initialize lowp float pixel_ratio_from\n#pragma maplibre: initialize lowp float pixel_ratio_to\nif (opacity < 0.01) {gl_Position=vec4(-2.0,-2.0,-2.0,1.0);return;}float ANTIALIASING=1.0/u_device_pixel_ratio/2.0;vec2 a_extrude=vec2(ivec2(a_data.xy)-128);float a_linesofar=float((a_data.z >> 2u)+a_data.w*64u)*LINE_DISTANCE_SCALE;vec2 pos=vec2(a_pos_normal >> 1);mediump vec2 normal=vec2(a_pos_normal & 1);normal.y=normal.y*2.0-1.0;v_normal=normal;gapwidth=gapwidth/2.0;float halfwidth=width/2.0;offset=-1.0*offset;float inset=gapwidth+(gapwidth > 0.0 ? ANTIALIASING : 0.0);float outset=gapwidth+halfwidth*(gapwidth > 0.0 ? 2.0 : 1.0)+(halfwidth==0.0 ? 0.0 : ANTIALIASING);mediump vec2 dist=outset*a_extrude*scale;mediump vec2 offset2=offset*a_offset_normal*scale*normal.y;float adjustedThickness=projectLineThickness(pos.y);vec2 line_pos=pos+offset2/u_ratio*adjustedThickness+u_translation;vec2 edge_pos=line_pos+dist/u_ratio*adjustedThickness;\n#ifdef LINE_ELEVATION\nfloat ground=get_elevation(pos);float elevation=a_elevation.x*u_terrain_exaggeration+a_elevation.y*ground;\n#ifdef LINE_VIEWPORT\nvec2 centre=pos+u_translation;vec4 projected_no_extrude=projectTileFor3D(centre,elevation);vec4 projected_with_extrude=projected_no_extrude+viewport_extrusion(centre,elevation,a_elevation.zw,offset2+dist,projected_no_extrude);vec4 depth_at=projectTileFor3D(centre,elevation+ELEVATION_DEPTH_BIAS);v_tile_pos=centre;\n#else\nvec4 projected_no_extrude=projectTileFor3D(line_pos,elevation);vec4 projected_with_extrude=projectTileFor3D(edge_pos,elevation);vec4 depth_at=projectTileFor3D(edge_pos,elevation+ELEVATION_DEPTH_BIAS);v_tile_pos=edge_pos;\n#endif\ngl_Position=vec4(projected_with_extrude.xy,depth_at.z/depth_at.w*projected_with_extrude.w,projected_with_extrude.w);v_lift=elevation-ground;\n#else\nvec4 projected_no_extrude=projectTile(line_pos);vec4 projected_with_extrude=projectTile(edge_pos);gl_Position=projected_with_extrude;\n#endif\n#ifdef GLOBE\nv_depth=gl_Position.z/gl_Position.w;\n#endif\n#if (!defined(LINE_ELEVATION) && defined TERRAIN3D) || defined LINE_VIEWPORT\nv_gamma_scale=1.0;\n#else\nfloat extrude_length_without_perspective=length(dist);float extrude_length_with_perspective=length((projected_with_extrude.xy-projected_no_extrude.xy)/projected_with_extrude.w*u_units_to_pixels);v_gamma_scale=extrude_length_without_perspective/extrude_length_with_perspective;\n#endif\nv_linesofar=a_linesofar;v_width2=vec2(outset,inset);v_width=floorwidth;}"),
-	lineSDF: prepare("uniform lowp float u_lineatlas_width;uniform sampler2D u_image;uniform float u_mix;in vec2 v_normal;in vec2 v_width2;in vec2 v_tex_a;in vec2 v_tex_b;in float v_gamma_scale;\n#ifdef GLOBE\nin float v_depth;\n#endif\n#pragma maplibre: define highp vec4 color\n#pragma maplibre: define lowp float blur\n#pragma maplibre: define lowp float opacity\n#pragma maplibre: define mediump float width\n#pragma maplibre: define lowp float floorwidth\n#pragma maplibre: define mediump vec4 dasharray_from\n#pragma maplibre: define mediump vec4 dasharray_to\n#ifdef LINE_ELEVATION\nin highp vec2 v_tile_pos;in float v_lift;\n#endif\nvoid main() {\n#ifdef LINE_ELEVATION\nelevated_line_fragment(v_tile_pos,v_lift);\n#endif\n#pragma maplibre: initialize highp vec4 color\n#pragma maplibre: initialize lowp float blur\n#pragma maplibre: initialize lowp float opacity\n#pragma maplibre: initialize mediump float width\n#pragma maplibre: initialize lowp float floorwidth\n#pragma maplibre: initialize mediump vec4 dasharray_from\n#pragma maplibre: initialize mediump vec4 dasharray_to\nclipAntimeridian();float dist=length(v_normal)*v_width2.s;float blur2=(blur+1.0/u_device_pixel_ratio)*v_gamma_scale;float alpha=clamp(min(dist-(v_width2.t-blur2),v_width2.s-dist)/blur2,0.0,1.0);float sdfdist_a=texture(u_image,v_tex_a).a;float sdfdist_b=texture(u_image,v_tex_b).a;float sdfdist=mix(sdfdist_a,sdfdist_b,u_mix);float sdfgamma=(u_lineatlas_width/256.0/u_device_pixel_ratio)/min(dasharray_from.w,dasharray_to.w);alpha*=smoothstep(0.5-sdfgamma/floorwidth,0.5+sdfgamma/floorwidth,sdfdist);fragColor=color*(alpha*opacity);\n#ifdef GLOBE\nif (v_depth > 1.0) {discard;}\n#endif\n#ifdef HORIZON_FADE\nfragColor*=horizon_fade(1.0/gl_FragCoord.w);\n#endif\n#ifdef TILE_FADE\nfragColor*=u_tile_fade;\n#endif\n#ifdef OVERDRAW_INSPECTOR\nfragColor=vec4(1.0);\n#endif\n}", "\n#define scale 0.015873016\n#define LINE_DISTANCE_SCALE 2.0\nlayout(location=0) in ivec2 a_pos_normal;layout(location=1) in uvec4 a_data;layout(location=2) in vec2 a_offset_normal;layout(location=3) in float a_offset_distance;uniform vec2 u_translation;uniform mediump float u_ratio;uniform float u_tileratio;uniform float u_crossfade_from;uniform float u_crossfade_to;uniform float u_lineatlas_height;out vec2 v_normal;out vec2 v_width2;out vec2 v_tex_a;out vec2 v_tex_b;out float v_gamma_scale;\n#ifdef LINE_ELEVATION\nin vec4 a_elevation;out highp vec2 v_tile_pos;out float v_lift;\n#ifdef GLOBE\n#define ELEVATION_DEPTH_BIAS (2.0+10000.0*u_projection_transition)\n#else\n#define ELEVATION_DEPTH_BIAS 2.0\n#endif\n#endif\n#ifdef GLOBE\nout float v_depth;\n#endif\n#pragma maplibre: define highp vec4 color\n#pragma maplibre: define lowp float blur\n#pragma maplibre: define lowp float opacity\n#pragma maplibre: define mediump float gapwidth\n#pragma maplibre: define lowp float offset\n#pragma maplibre: define mediump float width\n#pragma maplibre: define lowp float floorwidth\n#pragma maplibre: define mediump vec4 dasharray_from\n#pragma maplibre: define mediump vec4 dasharray_to\n#ifdef LINE_VIEWPORT\nvec4 viewport_extrusion(vec2 centre,float elevation,vec2 tangent,vec2 v,vec4 projected) {vec2 normal=vec2(-tangent.y,tangent.x);vec4 ahead=projectTileFor3D(centre+tangent*8.0,elevation);vec4 beside=projectTileFor3D(centre+normal*8.0,elevation);vec2 at=projected.xy/projected.w;vec2 along=normalize((ahead.xy/ahead.w-at)*u_viewport_size);vec2 across=vec2(-along.y,along.x);across*=sign(dot(across,(beside.xy/beside.w-at)*u_viewport_size));vec2 pixels=dot(v,normal)*across+dot(v,tangent)*along;return vec4(pixels*2.0/u_viewport_size*projected.w,0.0,0.0);}\n#endif\nvoid main() {\n#pragma maplibre: initialize highp vec4 color\n#pragma maplibre: initialize lowp float blur\n#pragma maplibre: initialize lowp float opacity\n#pragma maplibre: initialize mediump float gapwidth\n#pragma maplibre: initialize lowp float offset\n#pragma maplibre: initialize mediump float width\n#pragma maplibre: initialize lowp float floorwidth\n#pragma maplibre: initialize mediump vec4 dasharray_from\n#pragma maplibre: initialize mediump vec4 dasharray_to\nif (opacity < 0.01) {gl_Position=vec4(-2.0,-2.0,-2.0,1.0);return;}float ANTIALIASING=1.0/u_device_pixel_ratio/2.0;vec2 a_extrude=vec2(ivec2(a_data.xy)-128);float a_linesofar=float((a_data.z >> 2u)+a_data.w*64u)*LINE_DISTANCE_SCALE;vec2 pos=vec2(a_pos_normal >> 1);mediump vec2 normal=vec2(a_pos_normal & 1);normal.y=normal.y*2.0-1.0;v_normal=normal;gapwidth=gapwidth/2.0;float halfwidth=width/2.0;offset=-1.0*offset;float inset=gapwidth+(gapwidth > 0.0 ? ANTIALIASING : 0.0);float outset=gapwidth+halfwidth*(gapwidth > 0.0 ? 2.0 : 1.0)+(halfwidth==0.0 ? 0.0 : ANTIALIASING);mediump vec2 dist=outset*a_extrude*scale;mediump vec2 offset2=offset*a_offset_normal*scale*normal.y;float adjustedThickness=projectLineThickness(pos.y);float linesofar=a_linesofar-offset/u_ratio*adjustedThickness*a_offset_distance;vec2 line_pos=pos+offset2/u_ratio*adjustedThickness+u_translation;vec2 edge_pos=line_pos+dist/u_ratio*adjustedThickness;\n#ifdef LINE_ELEVATION\nfloat ground=get_elevation(pos);float elevation=a_elevation.x*u_terrain_exaggeration+a_elevation.y*ground;\n#ifdef LINE_VIEWPORT\nvec2 centre=pos+u_translation;vec4 projected_no_extrude=projectTileFor3D(centre,elevation);vec4 projected_with_extrude=projected_no_extrude+viewport_extrusion(centre,elevation,a_elevation.zw,offset2+dist,projected_no_extrude);vec4 depth_at=projectTileFor3D(centre,elevation+ELEVATION_DEPTH_BIAS);v_tile_pos=centre;\n#else\nvec4 projected_no_extrude=projectTileFor3D(line_pos,elevation);vec4 projected_with_extrude=projectTileFor3D(edge_pos,elevation);vec4 depth_at=projectTileFor3D(edge_pos,elevation+ELEVATION_DEPTH_BIAS);v_tile_pos=edge_pos;\n#endif\ngl_Position=vec4(projected_with_extrude.xy,depth_at.z/depth_at.w*projected_with_extrude.w,projected_with_extrude.w);v_lift=elevation-ground;\n#else\nvec4 projected_no_extrude=projectTile(line_pos);vec4 projected_with_extrude=projectTile(edge_pos);gl_Position=projected_with_extrude;\n#endif\n#ifdef GLOBE\nv_depth=gl_Position.z/gl_Position.w;\n#endif\n#if (!defined(LINE_ELEVATION) && defined TERRAIN3D) || defined LINE_VIEWPORT\nv_gamma_scale=1.0;\n#else\nfloat extrude_length_without_perspective=length(dist);float extrude_length_with_perspective=length((projected_with_extrude.xy-projected_no_extrude.xy)/projected_with_extrude.w*u_units_to_pixels);v_gamma_scale=extrude_length_without_perspective/extrude_length_with_perspective;\n#endif\nfloat u_patternscale_a_x=u_tileratio/dasharray_from.w/u_crossfade_from;float u_patternscale_a_y=-dasharray_from.z/2.0/u_lineatlas_height;float u_patternscale_b_x=u_tileratio/dasharray_to.w/u_crossfade_to;float u_patternscale_b_y=-dasharray_to.z/2.0/u_lineatlas_height;v_tex_a=vec2(linesofar*u_patternscale_a_x/floorwidth,normal.y*u_patternscale_a_y+(float(dasharray_from.y)+0.5)/u_lineatlas_height);v_tex_b=vec2(linesofar*u_patternscale_b_x/floorwidth,normal.y*u_patternscale_b_y+(float(dasharray_to.y)+0.5)/u_lineatlas_height);v_width2=vec2(outset,inset);}"),
-	lineGradientSDF: prepare("uniform sampler2D u_image;uniform sampler2D u_image_dash;uniform float u_mix;uniform lowp float u_lineatlas_width;in vec2 v_normal;in vec2 v_width2;in vec2 v_tex_a;in vec2 v_tex_b;in float v_gamma_scale;in highp vec2 v_uv;\n#ifdef GLOBE\nin float v_depth;\n#endif\n#pragma maplibre: define lowp float blur\n#pragma maplibre: define lowp float opacity\n#pragma maplibre: define mediump float width\n#pragma maplibre: define lowp float floorwidth\n#pragma maplibre: define mediump vec4 dasharray_from\n#pragma maplibre: define mediump vec4 dasharray_to\n#ifdef LINE_ELEVATION\nin highp vec2 v_tile_pos;in float v_lift;\n#endif\nvoid main() {\n#ifdef LINE_ELEVATION\nelevated_line_fragment(v_tile_pos,v_lift);\n#endif\n#pragma maplibre: initialize lowp float blur\n#pragma maplibre: initialize lowp float opacity\n#pragma maplibre: initialize mediump float width\n#pragma maplibre: initialize lowp float floorwidth\n#pragma maplibre: initialize mediump vec4 dasharray_from\n#pragma maplibre: initialize mediump vec4 dasharray_to\nclipAntimeridian();float dist=length(v_normal)*v_width2.s;float blur2=(blur+1.0/u_device_pixel_ratio)*v_gamma_scale;float alpha=clamp(min(dist-(v_width2.t-blur2),v_width2.s-dist)/blur2,0.0,1.0);vec4 color=texture(u_image,v_uv);float sdfdist_a=texture(u_image_dash,v_tex_a).a;float sdfdist_b=texture(u_image_dash,v_tex_b).a;float sdfdist=mix(sdfdist_a,sdfdist_b,u_mix);float sdfgamma=(u_lineatlas_width/256.0)/min(dasharray_from.w,dasharray_to.w);float dash_alpha=smoothstep(0.5-sdfgamma/floorwidth,0.5+sdfgamma/floorwidth,sdfdist);fragColor=color*(alpha*dash_alpha*opacity);\n#ifdef GLOBE\nif (v_depth > 1.0) {discard;}\n#endif\n#ifdef HORIZON_FADE\nfragColor*=horizon_fade(1.0/gl_FragCoord.w);\n#endif\n#ifdef TILE_FADE\nfragColor*=u_tile_fade;\n#endif\n#ifdef OVERDRAW_INSPECTOR\nfragColor=vec4(1.0);\n#endif\n}", "\n#define scale 0.015873016\n#define LINE_DISTANCE_SCALE 2.0\nlayout(location=0) in ivec2 a_pos_normal;layout(location=1) in uvec4 a_data;layout(location=2) in vec2 a_offset_normal;layout(location=3) in float a_uv_x;layout(location=4) in float a_split_index;layout(location=5) in float a_offset_distance;uniform vec2 u_translation;uniform mediump float u_ratio;uniform float u_image_height;uniform float u_tileratio;uniform float u_crossfade_from;uniform float u_crossfade_to;uniform float u_lineatlas_height;out vec2 v_normal;out vec2 v_width2;out float v_gamma_scale;\n#ifdef LINE_ELEVATION\nin vec4 a_elevation;out highp vec2 v_tile_pos;out float v_lift;\n#ifdef GLOBE\n#define ELEVATION_DEPTH_BIAS (2.0+10000.0*u_projection_transition)\n#else\n#define ELEVATION_DEPTH_BIAS 2.0\n#endif\n#endif\nout highp vec2 v_uv;out vec2 v_tex_a;out vec2 v_tex_b;\n#ifdef GLOBE\nout float v_depth;\n#endif\n#pragma maplibre: define lowp float blur\n#pragma maplibre: define lowp float opacity\n#pragma maplibre: define mediump float gapwidth\n#pragma maplibre: define lowp float offset\n#pragma maplibre: define mediump float width\n#pragma maplibre: define lowp float floorwidth\n#pragma maplibre: define mediump vec4 dasharray_from\n#pragma maplibre: define mediump vec4 dasharray_to\n#ifdef LINE_VIEWPORT\nvec4 viewport_extrusion(vec2 centre,float elevation,vec2 tangent,vec2 v,vec4 projected) {vec2 normal=vec2(-tangent.y,tangent.x);vec4 ahead=projectTileFor3D(centre+tangent*8.0,elevation);vec4 beside=projectTileFor3D(centre+normal*8.0,elevation);vec2 at=projected.xy/projected.w;vec2 along=normalize((ahead.xy/ahead.w-at)*u_viewport_size);vec2 across=vec2(-along.y,along.x);across*=sign(dot(across,(beside.xy/beside.w-at)*u_viewport_size));vec2 pixels=dot(v,normal)*across+dot(v,tangent)*along;return vec4(pixels*2.0/u_viewport_size*projected.w,0.0,0.0);}\n#endif\nvoid main() {\n#pragma maplibre: initialize lowp float blur\n#pragma maplibre: initialize lowp float opacity\n#pragma maplibre: initialize mediump float gapwidth\n#pragma maplibre: initialize lowp float offset\n#pragma maplibre: initialize mediump float width\n#pragma maplibre: initialize lowp float floorwidth\n#pragma maplibre: initialize mediump vec4 dasharray_from\n#pragma maplibre: initialize mediump vec4 dasharray_to\nif (opacity < 0.01) {gl_Position=vec4(-2.0,-2.0,-2.0,1.0);return;}float ANTIALIASING=1.0/u_device_pixel_ratio/2.0;vec2 a_extrude=vec2(ivec2(a_data.xy)-128);float a_linesofar=float((a_data.z >> 2u)+a_data.w*64u)*LINE_DISTANCE_SCALE;float texel_height=1.0/u_image_height;float half_texel_height=0.5*texel_height;v_uv=vec2(a_uv_x,a_split_index*texel_height-half_texel_height);vec2 pos=vec2(a_pos_normal >> 1);mediump vec2 normal=vec2(a_pos_normal & 1);normal.y=normal.y*2.0-1.0;v_normal=normal;gapwidth=gapwidth/2.0;float halfwidth=width/2.0;offset=-1.0*offset;float inset=gapwidth+(gapwidth > 0.0 ? ANTIALIASING : 0.0);float outset=gapwidth+halfwidth*(gapwidth > 0.0 ? 2.0 : 1.0)+(halfwidth==0.0 ? 0.0 : ANTIALIASING);mediump vec2 dist=outset*a_extrude*scale;mediump vec2 offset2=offset*a_offset_normal*scale*normal.y;float adjustedThickness=projectLineThickness(pos.y);float linesofar=a_linesofar-offset/u_ratio*adjustedThickness*a_offset_distance;vec2 line_pos=pos+offset2/u_ratio*adjustedThickness+u_translation;vec2 edge_pos=line_pos+dist/u_ratio*adjustedThickness;\n#ifdef LINE_ELEVATION\nfloat ground=get_elevation(pos);float elevation=a_elevation.x*u_terrain_exaggeration+a_elevation.y*ground;\n#ifdef LINE_VIEWPORT\nvec2 centre=pos+u_translation;vec4 projected_no_extrude=projectTileFor3D(centre,elevation);vec4 projected_with_extrude=projected_no_extrude+viewport_extrusion(centre,elevation,a_elevation.zw,offset2+dist,projected_no_extrude);vec4 depth_at=projectTileFor3D(centre,elevation+ELEVATION_DEPTH_BIAS);v_tile_pos=centre;\n#else\nvec4 projected_no_extrude=projectTileFor3D(line_pos,elevation);vec4 projected_with_extrude=projectTileFor3D(edge_pos,elevation);vec4 depth_at=projectTileFor3D(edge_pos,elevation+ELEVATION_DEPTH_BIAS);v_tile_pos=edge_pos;\n#endif\ngl_Position=vec4(projected_with_extrude.xy,depth_at.z/depth_at.w*projected_with_extrude.w,projected_with_extrude.w);v_lift=elevation-ground;\n#else\nvec4 projected_no_extrude=projectTile(line_pos);vec4 projected_with_extrude=projectTile(edge_pos);gl_Position=projected_with_extrude;\n#endif\n#ifdef GLOBE\nv_depth=gl_Position.z/gl_Position.w;\n#endif\n#if (!defined(LINE_ELEVATION) && defined TERRAIN3D) || defined LINE_VIEWPORT\nv_gamma_scale=1.0;\n#else\nfloat extrude_length_without_perspective=length(dist);float extrude_length_with_perspective=length((projected_with_extrude.xy-projected_no_extrude.xy)/projected_with_extrude.w*u_units_to_pixels);v_gamma_scale=extrude_length_without_perspective/extrude_length_with_perspective;\n#endif\nfloat u_patternscale_a_x=u_tileratio/dasharray_from.w/u_crossfade_from;float u_patternscale_a_y=-dasharray_from.z/2.0/u_lineatlas_height;float u_patternscale_b_x=u_tileratio/dasharray_to.w/u_crossfade_to;float u_patternscale_b_y=-dasharray_to.z/2.0/u_lineatlas_height;v_tex_a=vec2(linesofar*u_patternscale_a_x/floorwidth,normal.y*u_patternscale_a_y+(float(dasharray_from.y)+0.5)/u_lineatlas_height);v_tex_b=vec2(linesofar*u_patternscale_b_x/floorwidth,normal.y*u_patternscale_b_y+(float(dasharray_to.y)+0.5)/u_lineatlas_height);v_width2=vec2(outset,inset);}"),
+	line: prepare(line_fragment_glsl_g_default, "\n#define scale 0.015873016\nlayout(location=0) in ivec2 a_pos_normal;layout(location=1) in uvec4 a_data;layout(location=2) in vec2 a_offset_normal;uniform vec2 u_translation;uniform mediump float u_ratio;out vec2 v_normal;out vec2 v_width2;out float v_gamma_scale;\n#ifdef LINE_ELEVATION\nin vec4 a_elevation;out highp vec2 v_tile_pos;out float v_lift;\n#ifdef GLOBE\n#define ELEVATION_DEPTH_BIAS (2.0+10000.0*u_projection_transition)\n#else\n#define ELEVATION_DEPTH_BIAS 2.0\n#endif\n#endif\nout highp float v_linesofar;\n#ifdef GLOBE\nout float v_depth;\n#endif\n#pragma maplibre: define highp vec4 color\n#pragma maplibre: define lowp float blur\n#pragma maplibre: define lowp float opacity\n#pragma maplibre: define mediump float gapwidth\n#pragma maplibre: define lowp float offset\n#pragma maplibre: define mediump float width\n#ifdef LINE_VIEWPORT\nvec4 viewport_extrusion(vec2 centre,float elevation,vec2 tangent,vec2 v,vec4 projected) {vec2 normal=vec2(-tangent.y,tangent.x);vec4 ahead=projectTileFor3D(centre+tangent*8.0,elevation);vec4 beside=projectTileFor3D(centre+normal*8.0,elevation);vec2 at=projected.xy/projected.w;vec2 along=normalize((ahead.xy/ahead.w-at)*u_viewport_size);vec2 across=vec2(-along.y,along.x);across*=sign(dot(across,(beside.xy/beside.w-at)*u_viewport_size));vec2 pixels=dot(v,normal)*across+dot(v,tangent)*along;return vec4(pixels*2.0/u_viewport_size*projected.w,0.0,0.0);}\n#endif\nvoid main() {\n#pragma maplibre: initialize highp vec4 color\n#pragma maplibre: initialize lowp float blur\n#pragma maplibre: initialize lowp float opacity\n#pragma maplibre: initialize mediump float gapwidth\n#pragma maplibre: initialize lowp float offset\n#pragma maplibre: initialize mediump float width\nif (opacity < 0.01) {gl_Position=vec4(-2.0,-2.0,-2.0,1.0);return;}float ANTIALIASING=1.0/u_device_pixel_ratio/2.0;vec2 a_extrude=vec2(ivec2(a_data.xy)-128);v_linesofar=float((a_data.z >> 2u)+a_data.w*64u)*2.0;vec2 pos=vec2(a_pos_normal >> 1);mediump vec2 normal=vec2(a_pos_normal & 1);normal.y=normal.y*2.0-1.0;v_normal=normal;gapwidth=gapwidth/2.0;float halfwidth=width/2.0;offset=-1.0*offset;float inset=gapwidth+(gapwidth > 0.0 ? ANTIALIASING : 0.0);float outset=gapwidth+halfwidth*(gapwidth > 0.0 ? 2.0 : 1.0)+(halfwidth==0.0 ? 0.0 : ANTIALIASING);mediump vec2 dist=outset*a_extrude*scale;mediump vec2 offset2=offset*a_offset_normal*scale*normal.y;float adjustedThickness=projectLineThickness(pos.y);vec2 line_pos=pos+offset2/u_ratio*adjustedThickness+u_translation;vec2 edge_pos=line_pos+dist/u_ratio*adjustedThickness;\n#ifdef LINE_ELEVATION\nfloat ground=get_elevation(pos);float elevation=line_elevation(ground);\n#ifdef LINE_VIEWPORT\nvec2 centre=pos+u_translation;vec4 projected_no_extrude=projectTileFor3D(centre,elevation);vec4 projected_with_extrude=projected_no_extrude+viewport_extrusion(centre,elevation,a_elevation.zw,offset2+dist,projected_no_extrude);vec4 depth_at=projectTileFor3D(centre,elevation+ELEVATION_DEPTH_BIAS);v_tile_pos=centre;\n#else\nvec4 projected_no_extrude=projectTileFor3D(line_pos,elevation);vec4 projected_with_extrude=projectTileFor3D(edge_pos,elevation);vec4 depth_at=projectTileFor3D(edge_pos,elevation+ELEVATION_DEPTH_BIAS);v_tile_pos=edge_pos;\n#endif\ngl_Position=vec4(projected_with_extrude.xy,depth_at.z/depth_at.w*projected_with_extrude.w,projected_with_extrude.w);v_lift=elevation-ground;\n#else\nvec4 projected_no_extrude=projectTile(line_pos);vec4 projected_with_extrude=projectTile(edge_pos);gl_Position=projected_with_extrude;\n#endif\n#ifdef GLOBE\nv_depth=gl_Position.z/gl_Position.w;\n#endif\n#if (!defined(LINE_ELEVATION) && defined TERRAIN3D) || defined LINE_VIEWPORT\nv_gamma_scale=1.0;\n#else\nfloat extrude_length_without_perspective=length(dist);float extrude_length_with_perspective=length((projected_with_extrude.xy-projected_no_extrude.xy)/projected_with_extrude.w*u_units_to_pixels);v_gamma_scale=extrude_length_without_perspective/extrude_length_with_perspective;\n#endif\nv_width2=vec2(outset,inset);}"),
+	lineVariableOffset: prepare(line_fragment_glsl_g_default, "\n#define scale 0.015873016\nlayout(location=0) in ivec2 a_pos_normal;layout(location=1) in uvec4 a_data;layout(location=2) in vec2 a_offset_normal;layout(location=3) in float a_line_offset;uniform vec2 u_translation;uniform mediump float u_ratio;out vec2 v_normal;out vec2 v_width2;out float v_gamma_scale;\n#ifdef LINE_ELEVATION\nin vec4 a_elevation;out highp vec2 v_tile_pos;out float v_lift;\n#ifdef GLOBE\n#define ELEVATION_DEPTH_BIAS (2.0+10000.0*u_projection_transition)\n#else\n#define ELEVATION_DEPTH_BIAS 2.0\n#endif\n#endif\nout highp float v_linesofar;\n#ifdef GLOBE\nout float v_depth;\n#endif\n#pragma maplibre: define highp vec4 color\n#pragma maplibre: define lowp float blur\n#pragma maplibre: define lowp float opacity\n#pragma maplibre: define mediump float gapwidth\n#pragma maplibre: define lowp float offset\n#pragma maplibre: define mediump float width\n#ifdef LINE_VIEWPORT\nvec4 viewport_extrusion(vec2 centre,float elevation,vec2 tangent,vec2 v,vec4 projected) {vec2 normal=vec2(-tangent.y,tangent.x);vec4 ahead=projectTileFor3D(centre+tangent*8.0,elevation);vec4 beside=projectTileFor3D(centre+normal*8.0,elevation);vec2 at=projected.xy/projected.w;vec2 along=normalize((ahead.xy/ahead.w-at)*u_viewport_size);vec2 across=vec2(-along.y,along.x);across*=sign(dot(across,(beside.xy/beside.w-at)*u_viewport_size));vec2 pixels=dot(v,normal)*across+dot(v,tangent)*along;return vec4(pixels*2.0/u_viewport_size*projected.w,0.0,0.0);}\n#endif\nvoid main() {\n#pragma maplibre: initialize highp vec4 color\n#pragma maplibre: initialize lowp float blur\n#pragma maplibre: initialize lowp float opacity\n#pragma maplibre: initialize mediump float gapwidth\n#pragma maplibre: initialize lowp float offset\n#pragma maplibre: initialize mediump float width\noffset=a_line_offset;if (opacity < 0.01) {gl_Position=vec4(-2.0,-2.0,-2.0,1.0);return;}float ANTIALIASING=1.0/u_device_pixel_ratio/2.0;vec2 a_extrude=vec2(ivec2(a_data.xy)-128);v_linesofar=float((a_data.z >> 2u)+a_data.w*64u)*2.0;vec2 pos=vec2(a_pos_normal >> 1);mediump vec2 normal=vec2(a_pos_normal & 1);normal.y=normal.y*2.0-1.0;v_normal=normal;gapwidth=gapwidth/2.0;float halfwidth=width/2.0;offset=-1.0*offset;float inset=gapwidth+(gapwidth > 0.0 ? ANTIALIASING : 0.0);float outset=gapwidth+halfwidth*(gapwidth > 0.0 ? 2.0 : 1.0)+(halfwidth==0.0 ? 0.0 : ANTIALIASING);mediump vec2 dist=outset*a_extrude*scale;mediump vec2 offset2=offset*a_offset_normal*scale*normal.y;float adjustedThickness=projectLineThickness(pos.y);vec2 line_pos=pos+offset2/u_ratio*adjustedThickness+u_translation;vec2 edge_pos=line_pos+dist/u_ratio*adjustedThickness;\n#ifdef LINE_ELEVATION\nfloat ground=get_elevation(pos);float elevation=line_elevation(ground);\n#ifdef LINE_VIEWPORT\nvec2 centre=pos+u_translation;vec4 projected_no_extrude=projectTileFor3D(centre,elevation);vec4 projected_with_extrude=projected_no_extrude+viewport_extrusion(centre,elevation,a_elevation.zw,offset2+dist,projected_no_extrude);vec4 depth_at=projectTileFor3D(centre,elevation+ELEVATION_DEPTH_BIAS);v_tile_pos=centre;\n#else\nvec4 projected_no_extrude=projectTileFor3D(line_pos,elevation);vec4 projected_with_extrude=projectTileFor3D(edge_pos,elevation);vec4 depth_at=projectTileFor3D(edge_pos,elevation+ELEVATION_DEPTH_BIAS);v_tile_pos=edge_pos;\n#endif\ngl_Position=vec4(projected_with_extrude.xy,depth_at.z/depth_at.w*projected_with_extrude.w,projected_with_extrude.w);v_lift=elevation-ground;\n#else\nvec4 projected_no_extrude=projectTile(line_pos);vec4 projected_with_extrude=projectTile(edge_pos);gl_Position=projected_with_extrude;\n#endif\n#ifdef GLOBE\nv_depth=gl_Position.z/gl_Position.w;\n#endif\n#if (!defined(LINE_ELEVATION) && defined TERRAIN3D) || defined LINE_VIEWPORT\nv_gamma_scale=1.0;\n#else\nfloat extrude_length_without_perspective=length(dist);float extrude_length_with_perspective=length((projected_with_extrude.xy-projected_no_extrude.xy)/projected_with_extrude.w*u_units_to_pixels);v_gamma_scale=extrude_length_without_perspective/extrude_length_with_perspective;\n#endif\nv_width2=vec2(outset,inset);}"),
+	lineGradient: prepare("uniform sampler2D u_image;in vec2 v_width2;in vec2 v_normal;in float v_gamma_scale;in highp vec2 v_uv;\n#ifdef GLOBE\nin float v_depth;\n#endif\n#pragma maplibre: define lowp float blur\n#pragma maplibre: define lowp float opacity\n#ifdef LINE_ELEVATION\nin highp vec2 v_tile_pos;in float v_lift;\n#endif\nvoid main() {\n#ifdef LINE_ELEVATION\nelevated_line_fragment(v_tile_pos,v_lift);\n#endif\n#pragma maplibre: initialize lowp float blur\n#pragma maplibre: initialize lowp float opacity\nclipAntimeridian();float dist=length(v_normal)*v_width2.s;float blur2=(blur+1.0/u_device_pixel_ratio)*v_gamma_scale;float alpha=clamp(min(dist-(v_width2.t-blur2),v_width2.s-dist)/blur2,0.0,1.0);vec4 color=texture(u_image,v_uv);fragColor=color*(alpha*opacity);\n#ifdef GLOBE\nif (v_depth > 1.0) {discard;}\n#endif\n#ifdef HORIZON_FADE\nfragColor*=horizon_fade(1.0/gl_FragCoord.w);\n#endif\n#ifdef TILE_FADE\nfragColor*=u_tile_fade;\n#endif\n#ifdef LINE_OCCLUDED\nfragColor*=u_occlusion_opacity;\n#endif\n#ifdef OVERDRAW_INSPECTOR\nfragColor=vec4(1.0);\n#endif\n}", "\n#define scale 0.015873016\nlayout(location=0) in ivec2 a_pos_normal;layout(location=1) in uvec4 a_data;layout(location=2) in vec2 a_offset_normal;layout(location=3) in float a_uv_x;layout(location=4) in float a_split_index;uniform vec2 u_translation;uniform mediump float u_ratio;uniform float u_image_height;out vec2 v_normal;out vec2 v_width2;out float v_gamma_scale;\n#ifdef LINE_ELEVATION\nin vec4 a_elevation;out highp vec2 v_tile_pos;out float v_lift;\n#ifdef GLOBE\n#define ELEVATION_DEPTH_BIAS (2.0+10000.0*u_projection_transition)\n#else\n#define ELEVATION_DEPTH_BIAS 2.0\n#endif\n#endif\nout highp vec2 v_uv;\n#ifdef GLOBE\nout float v_depth;\n#endif\n#pragma maplibre: define lowp float blur\n#pragma maplibre: define lowp float opacity\n#pragma maplibre: define mediump float gapwidth\n#pragma maplibre: define lowp float offset\n#pragma maplibre: define mediump float width\n#ifdef LINE_VIEWPORT\nvec4 viewport_extrusion(vec2 centre,float elevation,vec2 tangent,vec2 v,vec4 projected) {vec2 normal=vec2(-tangent.y,tangent.x);vec4 ahead=projectTileFor3D(centre+tangent*8.0,elevation);vec4 beside=projectTileFor3D(centre+normal*8.0,elevation);vec2 at=projected.xy/projected.w;vec2 along=normalize((ahead.xy/ahead.w-at)*u_viewport_size);vec2 across=vec2(-along.y,along.x);across*=sign(dot(across,(beside.xy/beside.w-at)*u_viewport_size));vec2 pixels=dot(v,normal)*across+dot(v,tangent)*along;return vec4(pixels*2.0/u_viewport_size*projected.w,0.0,0.0);}\n#endif\nvoid main() {\n#pragma maplibre: initialize lowp float blur\n#pragma maplibre: initialize lowp float opacity\n#pragma maplibre: initialize mediump float gapwidth\n#pragma maplibre: initialize lowp float offset\n#pragma maplibre: initialize mediump float width\nif (opacity < 0.01) {gl_Position=vec4(-2.0,-2.0,-2.0,1.0);return;}float ANTIALIASING=1.0/u_device_pixel_ratio/2.0;vec2 a_extrude=vec2(ivec2(a_data.xy)-128);highp float texel_height=1.0/u_image_height;highp float half_texel_height=0.5*texel_height;v_uv=vec2(a_uv_x,a_split_index*texel_height-half_texel_height);vec2 pos=vec2(a_pos_normal >> 1);mediump vec2 normal=vec2(a_pos_normal & 1);normal.y=normal.y*2.0-1.0;v_normal=normal;gapwidth=gapwidth/2.0;float halfwidth=width/2.0;offset=-1.0*offset;float inset=gapwidth+(gapwidth > 0.0 ? ANTIALIASING : 0.0);float outset=gapwidth+halfwidth*(gapwidth > 0.0 ? 2.0 : 1.0)+(halfwidth==0.0 ? 0.0 : ANTIALIASING);mediump vec2 dist=outset*a_extrude*scale;mediump vec2 offset2=offset*a_offset_normal*scale*normal.y;float adjustedThickness=projectLineThickness(pos.y);vec2 line_pos=pos+offset2/u_ratio*adjustedThickness+u_translation;vec2 edge_pos=line_pos+dist/u_ratio*adjustedThickness;\n#ifdef LINE_ELEVATION\nfloat ground=get_elevation(pos);float elevation=line_elevation(ground);\n#ifdef LINE_VIEWPORT\nvec2 centre=pos+u_translation;vec4 projected_no_extrude=projectTileFor3D(centre,elevation);vec4 projected_with_extrude=projected_no_extrude+viewport_extrusion(centre,elevation,a_elevation.zw,offset2+dist,projected_no_extrude);vec4 depth_at=projectTileFor3D(centre,elevation+ELEVATION_DEPTH_BIAS);v_tile_pos=centre;\n#else\nvec4 projected_no_extrude=projectTileFor3D(line_pos,elevation);vec4 projected_with_extrude=projectTileFor3D(edge_pos,elevation);vec4 depth_at=projectTileFor3D(edge_pos,elevation+ELEVATION_DEPTH_BIAS);v_tile_pos=edge_pos;\n#endif\ngl_Position=vec4(projected_with_extrude.xy,depth_at.z/depth_at.w*projected_with_extrude.w,projected_with_extrude.w);v_lift=elevation-ground;\n#else\nvec4 projected_no_extrude=projectTile(line_pos);vec4 projected_with_extrude=projectTile(edge_pos);gl_Position=projected_with_extrude;\n#endif\n#ifdef GLOBE\nv_depth=gl_Position.z/gl_Position.w;\n#endif\n#if (!defined(LINE_ELEVATION) && defined TERRAIN3D) || defined LINE_VIEWPORT\nv_gamma_scale=1.0;\n#else\nfloat extrude_length_without_perspective=length(dist);float extrude_length_with_perspective=length((projected_with_extrude.xy-projected_no_extrude.xy)/projected_with_extrude.w*u_units_to_pixels);v_gamma_scale=extrude_length_without_perspective/extrude_length_with_perspective;\n#endif\nv_width2=vec2(outset,inset);}"),
+	linePattern: prepare("#ifdef GL_ES\nprecision highp float;\n#endif\nuniform vec2 u_texsize;uniform float u_fade;uniform mediump vec3 u_scale;uniform sampler2D u_image;in vec2 v_normal;in vec2 v_width2;in float v_linesofar;in float v_gamma_scale;in float v_width;\n#ifdef GLOBE\nin float v_depth;\n#endif\n#pragma maplibre: define lowp vec4 pattern_from\n#pragma maplibre: define lowp vec4 pattern_to\n#pragma maplibre: define lowp float pixel_ratio_from\n#pragma maplibre: define lowp float pixel_ratio_to\n#pragma maplibre: define lowp float blur\n#pragma maplibre: define lowp float opacity\n#ifdef LINE_ELEVATION\nin highp vec2 v_tile_pos;in float v_lift;\n#endif\nvoid main() {\n#ifdef LINE_ELEVATION\nelevated_line_fragment(v_tile_pos,v_lift);\n#endif\n#pragma maplibre: initialize mediump vec4 pattern_from\n#pragma maplibre: initialize mediump vec4 pattern_to\n#pragma maplibre: initialize lowp float pixel_ratio_from\n#pragma maplibre: initialize lowp float pixel_ratio_to\n#pragma maplibre: initialize lowp float blur\n#pragma maplibre: initialize lowp float opacity\nclipAntimeridian();vec2 pattern_tl_a=pattern_from.xy;vec2 pattern_br_a=pattern_from.zw;vec2 pattern_tl_b=pattern_to.xy;vec2 pattern_br_b=pattern_to.zw;float tileZoomRatio=u_scale.x;float fromScale=u_scale.y;float toScale=u_scale.z;vec2 display_size_a=(pattern_br_a-pattern_tl_a)/pixel_ratio_from;vec2 display_size_b=(pattern_br_b-pattern_tl_b)/pixel_ratio_to;vec2 pattern_size_a=vec2(display_size_a.x*fromScale/tileZoomRatio,display_size_a.y);vec2 pattern_size_b=vec2(display_size_b.x*toScale/tileZoomRatio,display_size_b.y);float aspect_a=display_size_a.y/v_width;float aspect_b=display_size_b.y/v_width;float dist=length(v_normal)*v_width2.s;float blur2=(blur+1.0/u_device_pixel_ratio)*v_gamma_scale;float alpha=clamp(min(dist-(v_width2.t-blur2),v_width2.s-dist)/blur2,0.0,1.0);float x_a=mod(v_linesofar/pattern_size_a.x*aspect_a,1.0);float x_b=mod(v_linesofar/pattern_size_b.x*aspect_b,1.0);float y=0.5*v_normal.y+0.5;vec2 texel_size=1.0/u_texsize;vec2 pos_a=mix(pattern_tl_a*texel_size-texel_size,pattern_br_a*texel_size+texel_size,vec2(x_a,y));vec2 pos_b=mix(pattern_tl_b*texel_size-texel_size,pattern_br_b*texel_size+texel_size,vec2(x_b,y));vec4 color=mix(texture(u_image,pos_a),texture(u_image,pos_b),u_fade);fragColor=color*alpha*opacity;\n#ifdef GLOBE\nif (v_depth > 1.0) {discard;}\n#endif\n#ifdef HORIZON_FADE\nfragColor*=horizon_fade(1.0/gl_FragCoord.w);\n#endif\n#ifdef TILE_FADE\nfragColor*=u_tile_fade;\n#endif\n#ifdef LINE_OCCLUDED\nfragColor*=u_occlusion_opacity;\n#endif\n#ifdef OVERDRAW_INSPECTOR\nfragColor=vec4(1.0);\n#endif\n}", "\n#define scale 0.015873016\n#define LINE_DISTANCE_SCALE 2.0\nlayout(location=0) in ivec2 a_pos_normal;layout(location=1) in uvec4 a_data;layout(location=2) in vec2 a_offset_normal;uniform vec2 u_translation;uniform mediump float u_ratio;out vec2 v_normal;out vec2 v_width2;out float v_linesofar;out float v_gamma_scale;\n#ifdef LINE_ELEVATION\nin vec4 a_elevation;out highp vec2 v_tile_pos;out float v_lift;\n#ifdef GLOBE\n#define ELEVATION_DEPTH_BIAS (2.0+10000.0*u_projection_transition)\n#else\n#define ELEVATION_DEPTH_BIAS 2.0\n#endif\n#endif\nout float v_width;\n#ifdef GLOBE\nout float v_depth;\n#endif\n#pragma maplibre: define lowp float blur\n#pragma maplibre: define lowp float opacity\n#pragma maplibre: define lowp float offset\n#pragma maplibre: define mediump float gapwidth\n#pragma maplibre: define mediump float width\n#pragma maplibre: define lowp float floorwidth\n#pragma maplibre: define lowp vec4 pattern_from\n#pragma maplibre: define lowp vec4 pattern_to\n#pragma maplibre: define lowp float pixel_ratio_from\n#pragma maplibre: define lowp float pixel_ratio_to\n#ifdef LINE_VIEWPORT\nvec4 viewport_extrusion(vec2 centre,float elevation,vec2 tangent,vec2 v,vec4 projected) {vec2 normal=vec2(-tangent.y,tangent.x);vec4 ahead=projectTileFor3D(centre+tangent*8.0,elevation);vec4 beside=projectTileFor3D(centre+normal*8.0,elevation);vec2 at=projected.xy/projected.w;vec2 along=normalize((ahead.xy/ahead.w-at)*u_viewport_size);vec2 across=vec2(-along.y,along.x);across*=sign(dot(across,(beside.xy/beside.w-at)*u_viewport_size));vec2 pixels=dot(v,normal)*across+dot(v,tangent)*along;return vec4(pixels*2.0/u_viewport_size*projected.w,0.0,0.0);}\n#endif\nvoid main() {\n#pragma maplibre: initialize lowp float blur\n#pragma maplibre: initialize lowp float opacity\n#pragma maplibre: initialize lowp float offset\n#pragma maplibre: initialize mediump float gapwidth\n#pragma maplibre: initialize mediump float width\n#pragma maplibre: initialize lowp float floorwidth\n#pragma maplibre: initialize mediump vec4 pattern_from\n#pragma maplibre: initialize mediump vec4 pattern_to\n#pragma maplibre: initialize lowp float pixel_ratio_from\n#pragma maplibre: initialize lowp float pixel_ratio_to\nif (opacity < 0.01) {gl_Position=vec4(-2.0,-2.0,-2.0,1.0);return;}float ANTIALIASING=1.0/u_device_pixel_ratio/2.0;vec2 a_extrude=vec2(ivec2(a_data.xy)-128);float a_linesofar=float((a_data.z >> 2u)+a_data.w*64u)*LINE_DISTANCE_SCALE;vec2 pos=vec2(a_pos_normal >> 1);mediump vec2 normal=vec2(a_pos_normal & 1);normal.y=normal.y*2.0-1.0;v_normal=normal;gapwidth=gapwidth/2.0;float halfwidth=width/2.0;offset=-1.0*offset;float inset=gapwidth+(gapwidth > 0.0 ? ANTIALIASING : 0.0);float outset=gapwidth+halfwidth*(gapwidth > 0.0 ? 2.0 : 1.0)+(halfwidth==0.0 ? 0.0 : ANTIALIASING);mediump vec2 dist=outset*a_extrude*scale;mediump vec2 offset2=offset*a_offset_normal*scale*normal.y;float adjustedThickness=projectLineThickness(pos.y);vec2 line_pos=pos+offset2/u_ratio*adjustedThickness+u_translation;vec2 edge_pos=line_pos+dist/u_ratio*adjustedThickness;\n#ifdef LINE_ELEVATION\nfloat ground=get_elevation(pos);float elevation=line_elevation(ground);\n#ifdef LINE_VIEWPORT\nvec2 centre=pos+u_translation;vec4 projected_no_extrude=projectTileFor3D(centre,elevation);vec4 projected_with_extrude=projected_no_extrude+viewport_extrusion(centre,elevation,a_elevation.zw,offset2+dist,projected_no_extrude);vec4 depth_at=projectTileFor3D(centre,elevation+ELEVATION_DEPTH_BIAS);v_tile_pos=centre;\n#else\nvec4 projected_no_extrude=projectTileFor3D(line_pos,elevation);vec4 projected_with_extrude=projectTileFor3D(edge_pos,elevation);vec4 depth_at=projectTileFor3D(edge_pos,elevation+ELEVATION_DEPTH_BIAS);v_tile_pos=edge_pos;\n#endif\ngl_Position=vec4(projected_with_extrude.xy,depth_at.z/depth_at.w*projected_with_extrude.w,projected_with_extrude.w);v_lift=elevation-ground;\n#else\nvec4 projected_no_extrude=projectTile(line_pos);vec4 projected_with_extrude=projectTile(edge_pos);gl_Position=projected_with_extrude;\n#endif\n#ifdef GLOBE\nv_depth=gl_Position.z/gl_Position.w;\n#endif\n#if (!defined(LINE_ELEVATION) && defined TERRAIN3D) || defined LINE_VIEWPORT\nv_gamma_scale=1.0;\n#else\nfloat extrude_length_without_perspective=length(dist);float extrude_length_with_perspective=length((projected_with_extrude.xy-projected_no_extrude.xy)/projected_with_extrude.w*u_units_to_pixels);v_gamma_scale=extrude_length_without_perspective/extrude_length_with_perspective;\n#endif\nv_linesofar=a_linesofar;v_width2=vec2(outset,inset);v_width=floorwidth;}"),
+	lineSDF: prepare("uniform lowp float u_lineatlas_width;uniform sampler2D u_image;uniform float u_mix;in vec2 v_normal;in vec2 v_width2;in vec2 v_tex_a;in vec2 v_tex_b;in float v_gamma_scale;\n#ifdef GLOBE\nin float v_depth;\n#endif\n#pragma maplibre: define highp vec4 color\n#pragma maplibre: define lowp float blur\n#pragma maplibre: define lowp float opacity\n#pragma maplibre: define mediump float width\n#pragma maplibre: define lowp float floorwidth\n#pragma maplibre: define mediump vec4 dasharray_from\n#pragma maplibre: define mediump vec4 dasharray_to\n#ifdef LINE_ELEVATION\nin highp vec2 v_tile_pos;in float v_lift;\n#endif\nvoid main() {\n#ifdef LINE_ELEVATION\nelevated_line_fragment(v_tile_pos,v_lift);\n#endif\n#pragma maplibre: initialize highp vec4 color\n#pragma maplibre: initialize lowp float blur\n#pragma maplibre: initialize lowp float opacity\n#pragma maplibre: initialize mediump float width\n#pragma maplibre: initialize lowp float floorwidth\n#pragma maplibre: initialize mediump vec4 dasharray_from\n#pragma maplibre: initialize mediump vec4 dasharray_to\nclipAntimeridian();float dist=length(v_normal)*v_width2.s;float blur2=(blur+1.0/u_device_pixel_ratio)*v_gamma_scale;float alpha=clamp(min(dist-(v_width2.t-blur2),v_width2.s-dist)/blur2,0.0,1.0);float sdfdist_a=texture(u_image,v_tex_a).a;float sdfdist_b=texture(u_image,v_tex_b).a;float sdfdist=mix(sdfdist_a,sdfdist_b,u_mix);float sdfgamma=(u_lineatlas_width/256.0/u_device_pixel_ratio)/min(dasharray_from.w,dasharray_to.w);alpha*=smoothstep(0.5-sdfgamma/floorwidth,0.5+sdfgamma/floorwidth,sdfdist);fragColor=color*(alpha*opacity);\n#ifdef GLOBE\nif (v_depth > 1.0) {discard;}\n#endif\n#ifdef HORIZON_FADE\nfragColor*=horizon_fade(1.0/gl_FragCoord.w);\n#endif\n#ifdef TILE_FADE\nfragColor*=u_tile_fade;\n#endif\n#ifdef LINE_OCCLUDED\nfragColor*=u_occlusion_opacity;\n#endif\n#ifdef OVERDRAW_INSPECTOR\nfragColor=vec4(1.0);\n#endif\n}", "\n#define scale 0.015873016\n#define LINE_DISTANCE_SCALE 2.0\nlayout(location=0) in ivec2 a_pos_normal;layout(location=1) in uvec4 a_data;layout(location=2) in vec2 a_offset_normal;layout(location=3) in float a_offset_distance;uniform vec2 u_translation;uniform mediump float u_ratio;uniform float u_tileratio;uniform float u_crossfade_from;uniform float u_crossfade_to;uniform float u_lineatlas_height;out vec2 v_normal;out vec2 v_width2;out vec2 v_tex_a;out vec2 v_tex_b;out float v_gamma_scale;\n#ifdef LINE_ELEVATION\nin vec4 a_elevation;out highp vec2 v_tile_pos;out float v_lift;\n#ifdef GLOBE\n#define ELEVATION_DEPTH_BIAS (2.0+10000.0*u_projection_transition)\n#else\n#define ELEVATION_DEPTH_BIAS 2.0\n#endif\n#endif\n#ifdef GLOBE\nout float v_depth;\n#endif\n#pragma maplibre: define highp vec4 color\n#pragma maplibre: define lowp float blur\n#pragma maplibre: define lowp float opacity\n#pragma maplibre: define mediump float gapwidth\n#pragma maplibre: define lowp float offset\n#pragma maplibre: define mediump float width\n#pragma maplibre: define lowp float floorwidth\n#pragma maplibre: define mediump vec4 dasharray_from\n#pragma maplibre: define mediump vec4 dasharray_to\n#ifdef LINE_VIEWPORT\nvec4 viewport_extrusion(vec2 centre,float elevation,vec2 tangent,vec2 v,vec4 projected) {vec2 normal=vec2(-tangent.y,tangent.x);vec4 ahead=projectTileFor3D(centre+tangent*8.0,elevation);vec4 beside=projectTileFor3D(centre+normal*8.0,elevation);vec2 at=projected.xy/projected.w;vec2 along=normalize((ahead.xy/ahead.w-at)*u_viewport_size);vec2 across=vec2(-along.y,along.x);across*=sign(dot(across,(beside.xy/beside.w-at)*u_viewport_size));vec2 pixels=dot(v,normal)*across+dot(v,tangent)*along;return vec4(pixels*2.0/u_viewport_size*projected.w,0.0,0.0);}\n#endif\nvoid main() {\n#pragma maplibre: initialize highp vec4 color\n#pragma maplibre: initialize lowp float blur\n#pragma maplibre: initialize lowp float opacity\n#pragma maplibre: initialize mediump float gapwidth\n#pragma maplibre: initialize lowp float offset\n#pragma maplibre: initialize mediump float width\n#pragma maplibre: initialize lowp float floorwidth\n#pragma maplibre: initialize mediump vec4 dasharray_from\n#pragma maplibre: initialize mediump vec4 dasharray_to\nif (opacity < 0.01) {gl_Position=vec4(-2.0,-2.0,-2.0,1.0);return;}float ANTIALIASING=1.0/u_device_pixel_ratio/2.0;vec2 a_extrude=vec2(ivec2(a_data.xy)-128);float a_linesofar=float((a_data.z >> 2u)+a_data.w*64u)*LINE_DISTANCE_SCALE;vec2 pos=vec2(a_pos_normal >> 1);mediump vec2 normal=vec2(a_pos_normal & 1);normal.y=normal.y*2.0-1.0;v_normal=normal;gapwidth=gapwidth/2.0;float halfwidth=width/2.0;offset=-1.0*offset;float inset=gapwidth+(gapwidth > 0.0 ? ANTIALIASING : 0.0);float outset=gapwidth+halfwidth*(gapwidth > 0.0 ? 2.0 : 1.0)+(halfwidth==0.0 ? 0.0 : ANTIALIASING);mediump vec2 dist=outset*a_extrude*scale;mediump vec2 offset2=offset*a_offset_normal*scale*normal.y;float adjustedThickness=projectLineThickness(pos.y);float linesofar=a_linesofar-offset/u_ratio*adjustedThickness*a_offset_distance;vec2 line_pos=pos+offset2/u_ratio*adjustedThickness+u_translation;vec2 edge_pos=line_pos+dist/u_ratio*adjustedThickness;\n#ifdef LINE_ELEVATION\nfloat ground=get_elevation(pos);float elevation=line_elevation(ground);\n#ifdef LINE_VIEWPORT\nvec2 centre=pos+u_translation;vec4 projected_no_extrude=projectTileFor3D(centre,elevation);vec4 projected_with_extrude=projected_no_extrude+viewport_extrusion(centre,elevation,a_elevation.zw,offset2+dist,projected_no_extrude);vec4 depth_at=projectTileFor3D(centre,elevation+ELEVATION_DEPTH_BIAS);v_tile_pos=centre;\n#else\nvec4 projected_no_extrude=projectTileFor3D(line_pos,elevation);vec4 projected_with_extrude=projectTileFor3D(edge_pos,elevation);vec4 depth_at=projectTileFor3D(edge_pos,elevation+ELEVATION_DEPTH_BIAS);v_tile_pos=edge_pos;\n#endif\ngl_Position=vec4(projected_with_extrude.xy,depth_at.z/depth_at.w*projected_with_extrude.w,projected_with_extrude.w);v_lift=elevation-ground;\n#else\nvec4 projected_no_extrude=projectTile(line_pos);vec4 projected_with_extrude=projectTile(edge_pos);gl_Position=projected_with_extrude;\n#endif\n#ifdef GLOBE\nv_depth=gl_Position.z/gl_Position.w;\n#endif\n#if (!defined(LINE_ELEVATION) && defined TERRAIN3D) || defined LINE_VIEWPORT\nv_gamma_scale=1.0;\n#else\nfloat extrude_length_without_perspective=length(dist);float extrude_length_with_perspective=length((projected_with_extrude.xy-projected_no_extrude.xy)/projected_with_extrude.w*u_units_to_pixels);v_gamma_scale=extrude_length_without_perspective/extrude_length_with_perspective;\n#endif\nfloat u_patternscale_a_x=u_tileratio/dasharray_from.w/u_crossfade_from;float u_patternscale_a_y=-dasharray_from.z/2.0/u_lineatlas_height;float u_patternscale_b_x=u_tileratio/dasharray_to.w/u_crossfade_to;float u_patternscale_b_y=-dasharray_to.z/2.0/u_lineatlas_height;v_tex_a=vec2(linesofar*u_patternscale_a_x/floorwidth,normal.y*u_patternscale_a_y+(float(dasharray_from.y)+0.5)/u_lineatlas_height);v_tex_b=vec2(linesofar*u_patternscale_b_x/floorwidth,normal.y*u_patternscale_b_y+(float(dasharray_to.y)+0.5)/u_lineatlas_height);v_width2=vec2(outset,inset);}"),
+	lineGradientSDF: prepare("uniform sampler2D u_image;uniform sampler2D u_image_dash;uniform float u_mix;uniform lowp float u_lineatlas_width;in vec2 v_normal;in vec2 v_width2;in vec2 v_tex_a;in vec2 v_tex_b;in float v_gamma_scale;in highp vec2 v_uv;\n#ifdef GLOBE\nin float v_depth;\n#endif\n#pragma maplibre: define lowp float blur\n#pragma maplibre: define lowp float opacity\n#pragma maplibre: define mediump float width\n#pragma maplibre: define lowp float floorwidth\n#pragma maplibre: define mediump vec4 dasharray_from\n#pragma maplibre: define mediump vec4 dasharray_to\n#ifdef LINE_ELEVATION\nin highp vec2 v_tile_pos;in float v_lift;\n#endif\nvoid main() {\n#ifdef LINE_ELEVATION\nelevated_line_fragment(v_tile_pos,v_lift);\n#endif\n#pragma maplibre: initialize lowp float blur\n#pragma maplibre: initialize lowp float opacity\n#pragma maplibre: initialize mediump float width\n#pragma maplibre: initialize lowp float floorwidth\n#pragma maplibre: initialize mediump vec4 dasharray_from\n#pragma maplibre: initialize mediump vec4 dasharray_to\nclipAntimeridian();float dist=length(v_normal)*v_width2.s;float blur2=(blur+1.0/u_device_pixel_ratio)*v_gamma_scale;float alpha=clamp(min(dist-(v_width2.t-blur2),v_width2.s-dist)/blur2,0.0,1.0);vec4 color=texture(u_image,v_uv);float sdfdist_a=texture(u_image_dash,v_tex_a).a;float sdfdist_b=texture(u_image_dash,v_tex_b).a;float sdfdist=mix(sdfdist_a,sdfdist_b,u_mix);float sdfgamma=(u_lineatlas_width/256.0)/min(dasharray_from.w,dasharray_to.w);float dash_alpha=smoothstep(0.5-sdfgamma/floorwidth,0.5+sdfgamma/floorwidth,sdfdist);fragColor=color*(alpha*dash_alpha*opacity);\n#ifdef GLOBE\nif (v_depth > 1.0) {discard;}\n#endif\n#ifdef HORIZON_FADE\nfragColor*=horizon_fade(1.0/gl_FragCoord.w);\n#endif\n#ifdef TILE_FADE\nfragColor*=u_tile_fade;\n#endif\n#ifdef LINE_OCCLUDED\nfragColor*=u_occlusion_opacity;\n#endif\n#ifdef OVERDRAW_INSPECTOR\nfragColor=vec4(1.0);\n#endif\n}", "\n#define scale 0.015873016\n#define LINE_DISTANCE_SCALE 2.0\nlayout(location=0) in ivec2 a_pos_normal;layout(location=1) in uvec4 a_data;layout(location=2) in vec2 a_offset_normal;layout(location=3) in float a_uv_x;layout(location=4) in float a_split_index;layout(location=5) in float a_offset_distance;uniform vec2 u_translation;uniform mediump float u_ratio;uniform float u_image_height;uniform float u_tileratio;uniform float u_crossfade_from;uniform float u_crossfade_to;uniform float u_lineatlas_height;out vec2 v_normal;out vec2 v_width2;out float v_gamma_scale;\n#ifdef LINE_ELEVATION\nin vec4 a_elevation;out highp vec2 v_tile_pos;out float v_lift;\n#ifdef GLOBE\n#define ELEVATION_DEPTH_BIAS (2.0+10000.0*u_projection_transition)\n#else\n#define ELEVATION_DEPTH_BIAS 2.0\n#endif\n#endif\nout highp vec2 v_uv;out vec2 v_tex_a;out vec2 v_tex_b;\n#ifdef GLOBE\nout float v_depth;\n#endif\n#pragma maplibre: define lowp float blur\n#pragma maplibre: define lowp float opacity\n#pragma maplibre: define mediump float gapwidth\n#pragma maplibre: define lowp float offset\n#pragma maplibre: define mediump float width\n#pragma maplibre: define lowp float floorwidth\n#pragma maplibre: define mediump vec4 dasharray_from\n#pragma maplibre: define mediump vec4 dasharray_to\n#ifdef LINE_VIEWPORT\nvec4 viewport_extrusion(vec2 centre,float elevation,vec2 tangent,vec2 v,vec4 projected) {vec2 normal=vec2(-tangent.y,tangent.x);vec4 ahead=projectTileFor3D(centre+tangent*8.0,elevation);vec4 beside=projectTileFor3D(centre+normal*8.0,elevation);vec2 at=projected.xy/projected.w;vec2 along=normalize((ahead.xy/ahead.w-at)*u_viewport_size);vec2 across=vec2(-along.y,along.x);across*=sign(dot(across,(beside.xy/beside.w-at)*u_viewport_size));vec2 pixels=dot(v,normal)*across+dot(v,tangent)*along;return vec4(pixels*2.0/u_viewport_size*projected.w,0.0,0.0);}\n#endif\nvoid main() {\n#pragma maplibre: initialize lowp float blur\n#pragma maplibre: initialize lowp float opacity\n#pragma maplibre: initialize mediump float gapwidth\n#pragma maplibre: initialize lowp float offset\n#pragma maplibre: initialize mediump float width\n#pragma maplibre: initialize lowp float floorwidth\n#pragma maplibre: initialize mediump vec4 dasharray_from\n#pragma maplibre: initialize mediump vec4 dasharray_to\nif (opacity < 0.01) {gl_Position=vec4(-2.0,-2.0,-2.0,1.0);return;}float ANTIALIASING=1.0/u_device_pixel_ratio/2.0;vec2 a_extrude=vec2(ivec2(a_data.xy)-128);float a_linesofar=float((a_data.z >> 2u)+a_data.w*64u)*LINE_DISTANCE_SCALE;float texel_height=1.0/u_image_height;float half_texel_height=0.5*texel_height;v_uv=vec2(a_uv_x,a_split_index*texel_height-half_texel_height);vec2 pos=vec2(a_pos_normal >> 1);mediump vec2 normal=vec2(a_pos_normal & 1);normal.y=normal.y*2.0-1.0;v_normal=normal;gapwidth=gapwidth/2.0;float halfwidth=width/2.0;offset=-1.0*offset;float inset=gapwidth+(gapwidth > 0.0 ? ANTIALIASING : 0.0);float outset=gapwidth+halfwidth*(gapwidth > 0.0 ? 2.0 : 1.0)+(halfwidth==0.0 ? 0.0 : ANTIALIASING);mediump vec2 dist=outset*a_extrude*scale;mediump vec2 offset2=offset*a_offset_normal*scale*normal.y;float adjustedThickness=projectLineThickness(pos.y);float linesofar=a_linesofar-offset/u_ratio*adjustedThickness*a_offset_distance;vec2 line_pos=pos+offset2/u_ratio*adjustedThickness+u_translation;vec2 edge_pos=line_pos+dist/u_ratio*adjustedThickness;\n#ifdef LINE_ELEVATION\nfloat ground=get_elevation(pos);float elevation=line_elevation(ground);\n#ifdef LINE_VIEWPORT\nvec2 centre=pos+u_translation;vec4 projected_no_extrude=projectTileFor3D(centre,elevation);vec4 projected_with_extrude=projected_no_extrude+viewport_extrusion(centre,elevation,a_elevation.zw,offset2+dist,projected_no_extrude);vec4 depth_at=projectTileFor3D(centre,elevation+ELEVATION_DEPTH_BIAS);v_tile_pos=centre;\n#else\nvec4 projected_no_extrude=projectTileFor3D(line_pos,elevation);vec4 projected_with_extrude=projectTileFor3D(edge_pos,elevation);vec4 depth_at=projectTileFor3D(edge_pos,elevation+ELEVATION_DEPTH_BIAS);v_tile_pos=edge_pos;\n#endif\ngl_Position=vec4(projected_with_extrude.xy,depth_at.z/depth_at.w*projected_with_extrude.w,projected_with_extrude.w);v_lift=elevation-ground;\n#else\nvec4 projected_no_extrude=projectTile(line_pos);vec4 projected_with_extrude=projectTile(edge_pos);gl_Position=projected_with_extrude;\n#endif\n#ifdef GLOBE\nv_depth=gl_Position.z/gl_Position.w;\n#endif\n#if (!defined(LINE_ELEVATION) && defined TERRAIN3D) || defined LINE_VIEWPORT\nv_gamma_scale=1.0;\n#else\nfloat extrude_length_without_perspective=length(dist);float extrude_length_with_perspective=length((projected_with_extrude.xy-projected_no_extrude.xy)/projected_with_extrude.w*u_units_to_pixels);v_gamma_scale=extrude_length_without_perspective/extrude_length_with_perspective;\n#endif\nfloat u_patternscale_a_x=u_tileratio/dasharray_from.w/u_crossfade_from;float u_patternscale_a_y=-dasharray_from.z/2.0/u_lineatlas_height;float u_patternscale_b_x=u_tileratio/dasharray_to.w/u_crossfade_to;float u_patternscale_b_y=-dasharray_to.z/2.0/u_lineatlas_height;v_tex_a=vec2(linesofar*u_patternscale_a_x/floorwidth,normal.y*u_patternscale_a_y+(float(dasharray_from.y)+0.5)/u_lineatlas_height);v_tex_b=vec2(linesofar*u_patternscale_b_x/floorwidth,normal.y*u_patternscale_b_y+(float(dasharray_to.y)+0.5)/u_lineatlas_height);v_width2=vec2(outset,inset);}"),
 	layerComposite: prepare("uniform sampler2D u_image;uniform float u_opacity;\n#ifdef LAYER_BLEND\nuniform sampler2D u_backdrop;uniform highp vec2 u_backdrop_offset;\n#ifdef LAYER_BLEND_NONSEPARABLE\nfloat lum(vec3 c) {return dot(c,vec3(0.3,0.59,0.11));}vec3 clipColor(vec3 c) {float l=lum(c);float n=min(min(c.r,c.g),c.b);float x=max(max(c.r,c.g),c.b);if (n < 0.0) c=l+(c-l)*l/(l-n);if (x > 1.0) c=l+(c-l)*(1.0-l)/(x-l);return c;}vec3 setLum(vec3 c,float l) {return clipColor(c+(l-lum(c)));}float sat(vec3 c) {return max(max(c.r,c.g),c.b)-min(min(c.r,c.g),c.b);}vec3 setSat(vec3 c,float s) {float n=min(min(c.r,c.g),c.b);float x=max(max(c.r,c.g),c.b);return x > n ? (c-n)*s/(x-n) : vec3(0.0);}\n#endif\n#ifdef LAYER_BLEND_SOFT_LIGHT\nvec3 softLight(vec3 cs,vec3 cb) {vec3 d=mix(sqrt(cb),((16.0*cb-12.0)*cb+4.0)*cb,step(cb,vec3(0.25)));vec3 darkened=cb-(1.0-2.0*cs)*cb*(1.0-cb);vec3 lightened=cb+(2.0*cs-1.0)*(d-cb);return mix(darkened,lightened,step(0.5,cs));}\n#endif\n#ifdef LAYER_BLEND_COLOR_DODGE\nvec3 colorDodge(vec3 cs,vec3 cb) {return min(vec3(1.0),cb/max(1.0-cs,1e-3));}\n#endif\n#ifdef LAYER_BLEND_COLOR_BURN\nvec3 colorBurn(vec3 cs,vec3 cb) {return 1.0-min(vec3(1.0),(1.0-cb)/max(cs,1e-3));}\n#endif\nvec4 composite(vec4 src,vec4 dst) {vec3 co=vec3(0.0);float invDstA=1.0-dst.a;float invSrcA=1.0-src.a;\n#ifdef LAYER_BLEND_MULTIPLY\nco=invDstA*src.rgb+invSrcA*dst.rgb+src.rgb*dst.rgb;\n#endif\n#if defined(LAYER_BLEND_OVERLAY) || defined(LAYER_BLEND_HARD_LIGHT)\n#ifdef LAYER_BLEND_OVERLAY\nvec3 cond=step(dst.a,2.0*dst.rgb);\n#else\nvec3 cond=step(src.a,2.0*src.rgb);\n#endif\nvec3 case1=invDstA*src.rgb+invSrcA*dst.rgb+2.0*dst.rgb*src.rgb;vec3 case2=src.rgb+dst.rgb+dst.a*src.rgb+src.a*dst.rgb-vec3(src.a*dst.a)-2.0*dst.rgb*src.rgb;co=mix(case1,case2,cond);\n#endif\n#ifdef LAYER_BLEND_DIFFERENCE\nco=src.rgb+dst.rgb-2.0*min(src.rgb*dst.a,dst.rgb*src.a);\n#endif\n#ifdef LAYER_BLEND_EXCLUSION\nco=src.rgb+dst.rgb-2.0*src.rgb*dst.rgb;\n#endif\n#ifdef LAYER_BLEND_DARKEN\nco=src.rgb+dst.rgb-max(src.rgb*dst.a,dst.rgb*src.a);\n#endif\n#ifdef LAYER_BLEND_LIGHTEN\nco=src.rgb+dst.rgb-min(src.rgb*dst.a,dst.rgb*src.a);\n#endif\n#ifdef LAYER_BLEND_UNPREMULTIPLIED\nvec3 cs=src.rgb/src.a;vec3 cb=dst.a > 0.0 ? dst.rgb/dst.a : vec3(0.0);vec3 blended=vec3(0.0);\n#ifdef LAYER_BLEND_SOFT_LIGHT\nblended=softLight(cs,cb);\n#endif\n#ifdef LAYER_BLEND_COLOR_DODGE\nblended=colorDodge(cs,cb);\n#endif\n#ifdef LAYER_BLEND_COLOR_BURN\nblended=colorBurn(cs,cb);\n#endif\n#ifdef LAYER_BLEND_HUE\nblended=setLum(setSat(cs,sat(cb)),lum(cb));\n#endif\n#ifdef LAYER_BLEND_SATURATION\nblended=setLum(setSat(cb,sat(cs)),lum(cb));\n#endif\n#ifdef LAYER_BLEND_COLOR\nblended=setLum(cs,lum(cb));\n#endif\n#ifdef LAYER_BLEND_LUMINOSITY\nblended=setLum(cb,lum(cs));\n#endif\nco=invDstA*src.rgb+invSrcA*dst.rgb+src.a*dst.a*blended;\n#endif\nreturn vec4(co,src.a+dst.a*invSrcA);}\n#endif\nvoid main() {ivec2 texel=ivec2(gl_FragCoord.xy);\n#ifdef OVERDRAW_INSPECTOR\nfragColor=texelFetch(u_image,texel,0);\n#else\nvec4 src=texelFetch(u_image,texel,0)*u_opacity;if (src.a==0.0) {discard;}\n#ifdef LAYER_BLEND\nvec4 dst=texelFetch(u_backdrop,texel-ivec2(u_backdrop_offset),0);fragColor=composite(src,dst);\n#else\nfragColor=src;\n#endif\n#endif\n}", "layout(location=0) in vec2 a_pos;void main() {gl_Position=vec4(a_pos.x*2.0-1.0,1.0-a_pos.y*2.0,0.0,1.0);}"),
 	raster: prepare("uniform float u_fade_t;uniform float u_opacity;uniform sampler2D u_image0;uniform sampler2D u_image1;in vec3 v_pos0;in vec3 v_pos1;uniform float u_brightness_low;uniform float u_brightness_high;uniform float u_saturation_factor;uniform float u_contrast_factor;uniform vec3 u_spin_weights;void main() {vec4 color0=texture(u_image0,v_pos0.xy/v_pos0.z);vec4 color1=texture(u_image1,v_pos1.xy/v_pos1.z);if (color0.a > 0.0) {color0.rgb=color0.rgb/color0.a;}if (color1.a > 0.0) {color1.rgb=color1.rgb/color1.a;}vec4 color=mix(color0,color1,u_fade_t);color.a*=u_opacity;vec3 rgb=color.rgb;rgb=vec3(dot(rgb,u_spin_weights.xyz),dot(rgb,u_spin_weights.zxy),dot(rgb,u_spin_weights.yzx));float average=(color.r+color.g+color.b)/3.0;rgb+=(average-rgb)*u_saturation_factor;rgb=(rgb-0.5)*u_contrast_factor+0.5;vec3 u_high_vec=vec3(u_brightness_low,u_brightness_low,u_brightness_low);vec3 u_low_vec=vec3(u_brightness_high,u_brightness_high,u_brightness_high);fragColor=vec4(mix(u_high_vec,u_low_vec,rgb)*color.a,color.a);\n#ifdef OVERDRAW_INSPECTOR\nfragColor=vec4(1.0);\n#endif\n}", "uniform vec2 u_tl_parent;uniform float u_scale_parent;uniform float u_buffer_scale;uniform vec3 u_image_warp;uniform vec4 u_coords_top;uniform vec4 u_coords_bottom;layout(location=0) in vec2 a_pos;out vec3 v_pos0;out vec3 v_pos1;void main() {vec2 fractionalPos=a_pos/8192.0;vec2 topLeft=u_coords_top.xy;vec2 topRight=u_coords_top.zw;vec2 bottomLeft=u_coords_bottom.xy;vec2 bottomRight=u_coords_bottom.zw;vec2 bilinearPos=mix(mix(topLeft,topRight,fractionalPos.x),mix(bottomLeft,bottomRight,fractionalPos.x),fractionalPos.y);float denominator=dot(u_image_warp.xy,fractionalPos)+1.0;vec2 acrossTop=topRight-topLeft+u_image_warp.x*topRight;vec2 downLeft=bottomLeft-topLeft+u_image_warp.y*bottomLeft;vec2 projectivePos=(acrossTop*fractionalPos.x+downLeft*fractionalPos.y+topLeft)/denominator;vec2 position=mix(projectivePos,bilinearPos,u_image_warp.z);gl_Position=projectTile(position,position);vec2 texturePos=((fractionalPos-0.5)/u_buffer_scale)+0.5;\n#ifdef GLOBE\nif (a_pos.y <-32767.5) {texturePos.y=0.0;}if (a_pos.y > 32766.5) {texturePos.y=1.0;}\n#endif\nfloat perspectiveRatio=mix(1.0/denominator,1.0,u_image_warp.z);v_pos0=vec3(texturePos*perspectiveRatio,perspectiveRatio);vec2 parentPos=(texturePos*u_scale_parent)+u_tl_parent;v_pos1=vec3(parentPos*perspectiveRatio,perspectiveRatio);}"),
 	symbolIcon: prepare("uniform sampler2D u_texture;in vec2 v_tex;in float v_total_opacity;void main() {fragColor=texture(u_texture,v_tex)*v_total_opacity;\n#ifdef OVERDRAW_INSPECTOR\nfragColor=vec4(1.0);\n#endif\n}", "layout(location=0) in vec4 a_pos_offset;layout(location=1) in uvec4 a_data;layout(location=2) in vec4 a_pixeloffset;layout(location=3) in vec3 a_projected_pos;layout(location=4) in uint a_fade_opacity;layout(location=5) in vec2 a_height_offset;layout(location=6) in vec2 a_anchoroffset;uniform bool u_is_size_zoom_constant;uniform bool u_is_size_feature_constant;uniform highp float u_size_t;uniform highp float u_size;uniform bool u_rotate_symbol;uniform mat4 u_label_plane_matrix;uniform mat4 u_coord_matrix;uniform bool u_is_text;uniform bool u_pitch_with_map;uniform vec2 u_texsize;uniform bool u_is_along_line;uniform bool u_is_variable_anchor;uniform vec2 u_translation;uniform float u_pitched_scale;uniform bool u_is_offset;uniform bool u_anchor_offset_is_map;out vec2 v_tex;out float v_total_opacity;\n#pragma maplibre: define lowp float opacity\nvoid main() {\n#pragma maplibre: initialize lowp float opacity\nvec2 a_pos=a_pos_offset.xy;vec2 a_offset=a_pos_offset.zw;vec2 a_tex=vec2(a_data.xy);vec2 a_size=vec2(a_data.zw);float a_size_min=float(a_data.z >> 1u);vec2 a_pxoffset=a_pixeloffset.xy;vec2 a_minFontScale=a_pixeloffset.zw/256.0;float ground_ele=get_elevation(a_pos);float ele=a_height_offset.x+a_height_offset.y*ground_ele;highp float segment_angle=-a_projected_pos[2];float size;if (!u_is_size_zoom_constant && !u_is_size_feature_constant) {size=mix(a_size_min,a_size[1],u_size_t)/128.0;} else if (u_is_size_zoom_constant && !u_is_size_feature_constant) {size=a_size_min/128.0;} else {size=u_size;}vec2 translated_a_pos=a_pos+u_translation;vec4 projectedPoint=projectTileWithElevation(translated_a_pos,ele);vec2 fade_opacity=unpack_opacity(a_fade_opacity);float fade_change=mix(-u_symbol_fade_change,u_symbol_fade_change,fade_opacity[1]);float visibility=calculate_visibility(ele < ground_ele ? projectTileWithElevation(translated_a_pos,ground_ele) : projectedPoint);v_total_opacity=opacity*max(0.0,min(visibility,fade_opacity[0]+fade_change));\n#ifdef HORIZON_FADE\nv_total_opacity*=horizon_fade(projectedPoint.w);\n#endif\nif (v_total_opacity < 0.1){gl_Position=vec4(-2.,-2.,-2.,1.);return;}highp float camera_to_anchor_distance=projectedPoint.w;highp float distance_ratio=u_pitch_with_map ?\ncamera_to_anchor_distance/u_camera_to_center_distance :\nu_camera_to_center_distance/camera_to_anchor_distance;highp float perspective_ratio=clamp(0.5+0.5*distance_ratio,0.0,4.0);if (!u_is_offset) {size*=perspective_ratio;}float fontScale=u_is_text ? size/24.0 : size;highp float symbol_rotation=0.0;if (u_rotate_symbol) {vec4 offsetProjectedPoint=projectTileWithElevation(translated_a_pos+vec2(1,0),ele);vec2 a=projectedPoint.xy/projectedPoint.w;vec2 b=offsetProjectedPoint.xy/offsetProjectedPoint.w;symbol_rotation=atan((b.y-a.y)/u_aspect_ratio,b.x-a.x);}highp float angle_sin=sin(segment_angle+symbol_rotation);highp float angle_cos=cos(segment_angle+symbol_rotation);mat2 rotation_matrix=mat2(angle_cos,-1.0*angle_sin,angle_sin,angle_cos);vec4 projected_pos;if (u_is_along_line || u_is_variable_anchor) {projected_pos=vec4(a_projected_pos.xy,ele,1.0);} else if (u_pitch_with_map) {projected_pos=u_label_plane_matrix*vec4(a_projected_pos.xy+u_translation,ele,1.0);} else {projected_pos=u_label_plane_matrix*projectTileWithElevation(a_projected_pos.xy+u_translation,ele);}float z=float(u_pitch_with_map)*projected_pos.z/projected_pos.w;float projectionScaling=1.0;\n#ifdef GLOBE\nif(u_pitch_with_map) {float anchor_pos_tile_y=(u_coord_matrix*vec4(projected_pos.xy/projected_pos.w,z,1.0)).y;projectionScaling=mix(projectionScaling,1.0/circumferenceRatioAtTileY(anchor_pos_tile_y)*u_pitched_scale,u_projection_transition);}\n#endif\nvec2 anchor_shift=a_anchoroffset/16.0;if (u_anchor_offset_is_map && !u_pitch_with_map) {highp float anchor_shift_len=length(anchor_shift);if (anchor_shift_len > 0.0) {vec4 anchorOffsetProjectedPoint=projectTileWithElevation(translated_a_pos+anchor_shift/anchor_shift_len,ele);vec2 sa=projectedPoint.xy/projectedPoint.w;vec2 sb=anchorOffsetProjectedPoint.xy/anchorOffsetProjectedPoint.w;highp float anchor_shift_angle=atan((sb.y-sa.y)/u_aspect_ratio,sb.x-sa.x);anchor_shift=vec2(cos(anchor_shift_angle),-sin(anchor_shift_angle))*anchor_shift_len;}}vec4 finalPos=u_coord_matrix*vec4(projected_pos.xy/projected_pos.w+rotation_matrix*(a_offset/32.0*max(a_minFontScale,fontScale)+a_pxoffset/16.0)*projectionScaling+anchor_shift,z,1.0);if(u_pitch_with_map) {finalPos=projectTileWithElevation(finalPos.xy,finalPos.z);}gl_Position=finalPos;v_tex=a_tex/u_texsize;}"),
 	symbolSDF: prepare("#define SDF_PX 8.0\nuniform bool u_is_halo;uniform bool u_is_plain;uniform sampler2D u_texture;uniform highp float u_gamma_scale;uniform bool u_is_text;in vec2 v_data0;in highp vec3 v_data1;\n#pragma maplibre: define highp vec4 fill_color\n#pragma maplibre: define highp vec4 halo_color\n#pragma maplibre: define lowp float halo_width\n#pragma maplibre: define lowp float halo_blur\nvoid main() {\n#pragma maplibre: initialize highp vec4 fill_color\n#pragma maplibre: initialize highp vec4 halo_color\n#pragma maplibre: initialize lowp float halo_width\n#pragma maplibre: initialize lowp float halo_blur\nfloat EDGE_GAMMA=0.105/u_device_pixel_ratio;vec2 tex=v_data0.xy;highp float gamma_scale=v_data1.x;float size=v_data1.y;float total_opacity=v_data1[2];float fontScale=u_is_text ? size/24.0 : size;highp float gamma=EDGE_GAMMA/(fontScale*u_gamma_scale);lowp float inner_edge=(256.0-64.0)/256.0;lowp float dist=texture(u_texture,tex).a;lowp vec4 color_alpha_out_text,color_alpha_out_halo;if (u_is_plain){highp float gamma_scaled=gamma*gamma_scale;highp float alpha=smoothstep(inner_edge-gamma_scaled,inner_edge+gamma_scaled,dist);color_alpha_out_text=total_opacity*alpha*fill_color;}if (u_is_halo) {highp float gamma_halo=(halo_blur*1.19/SDF_PX+EDGE_GAMMA)/(fontScale*u_gamma_scale);highp float inner_edge_halo=inner_edge+gamma_halo*gamma_scale;highp float gamma_scaled_halo=gamma_halo*gamma_scale;highp float alpha_halo=smoothstep(inner_edge_halo-gamma_scaled_halo,inner_edge_halo+gamma_scaled_halo,dist);highp float halo_edge=(6.0-halo_width/fontScale)/SDF_PX;alpha_halo= min(smoothstep(halo_edge-gamma_scaled_halo,halo_edge+gamma_scaled_halo,dist),1.0-alpha_halo);color_alpha_out_halo=total_opacity*alpha_halo*halo_color;}if (u_is_plain && u_is_halo) {fragColor=color_alpha_out_text+(1.-color_alpha_out_text.a)*color_alpha_out_halo;} else if (u_is_halo){fragColor=color_alpha_out_halo;} else {fragColor=color_alpha_out_text;}\n#ifdef OVERDRAW_INSPECTOR\nfragColor=vec4(1.0);\n#endif\n}", "layout(location=0) in vec4 a_pos_offset;layout(location=1) in uvec4 a_data;layout(location=2) in vec4 a_pixeloffset;layout(location=3) in vec3 a_projected_pos;layout(location=4) in uint a_fade_opacity;layout(location=5) in vec2 a_height_offset;layout(location=6) in vec2 a_anchoroffset;uniform bool u_is_size_zoom_constant;uniform bool u_is_size_feature_constant;uniform highp float u_size_t;uniform highp float u_size;uniform mat4 u_label_plane_matrix;uniform mat4 u_coord_matrix;uniform bool u_is_text;uniform bool u_pitch_with_map;uniform bool u_is_along_line;uniform bool u_is_variable_anchor;uniform bool u_rotate_symbol;uniform vec2 u_texsize;uniform vec2 u_translation;uniform float u_pitched_scale;uniform bool u_is_offset;uniform bool u_anchor_offset_is_map;out vec2 v_data0;out highp vec3 v_data1;\n#pragma maplibre: define highp vec4 fill_color\n#pragma maplibre: define highp vec4 halo_color\n#pragma maplibre: define lowp float opacity\n#pragma maplibre: define lowp float halo_width\n#pragma maplibre: define lowp float halo_blur\nvoid main() {\n#pragma maplibre: initialize highp vec4 fill_color\n#pragma maplibre: initialize highp vec4 halo_color\n#pragma maplibre: initialize lowp float opacity\n#pragma maplibre: initialize lowp float halo_width\n#pragma maplibre: initialize lowp float halo_blur\nvec2 a_pos=a_pos_offset.xy;vec2 a_offset=a_pos_offset.zw;vec2 a_tex=vec2(a_data.xy);vec2 a_size=vec2(a_data.zw);float a_size_min=float(a_data.z >> 1u);vec2 a_pxoffset=a_pixeloffset.xy/16.0;vec2 a_minFontScale=a_pixeloffset.zw/256.0;float ground_ele=get_elevation(a_pos);float ele=a_height_offset.x+a_height_offset.y*ground_ele;highp float segment_angle=-a_projected_pos[2];float size;if (!u_is_size_zoom_constant && !u_is_size_feature_constant) {size=mix(a_size_min,a_size[1],u_size_t)/128.0;} else if (u_is_size_zoom_constant && !u_is_size_feature_constant) {size=a_size_min/128.0;} else {size=u_size;}vec2 translated_a_pos=a_pos+u_translation;vec4 projectedPoint=projectTileWithElevation(translated_a_pos,ele);vec2 fade_opacity=unpack_opacity(a_fade_opacity);float visibility=calculate_visibility(ele < ground_ele ? projectTileWithElevation(translated_a_pos,ground_ele) : projectedPoint);float fade_change=mix(-u_symbol_fade_change,u_symbol_fade_change,fade_opacity[1]);float interpolated_fade_opacity=max(0.0,min(visibility,fade_opacity[0]+fade_change));float total_opacity=opacity*interpolated_fade_opacity;\n#ifdef HORIZON_FADE\ntotal_opacity*=horizon_fade(projectedPoint.w);\n#endif\nif (total_opacity < 0.1){gl_Position=vec4(-2.,-2.,-2.,1.);return;}highp float camera_to_anchor_distance=projectedPoint.w;highp float distance_ratio=u_pitch_with_map ?\ncamera_to_anchor_distance/u_camera_to_center_distance :\nu_camera_to_center_distance/camera_to_anchor_distance;highp float perspective_ratio=clamp(0.5+0.5*distance_ratio,0.0,4.0);if (!u_is_offset) {size*=perspective_ratio;}float fontScale=u_is_text ? size/24.0 : size;highp float symbol_rotation=0.0;if (u_rotate_symbol) {vec4 offsetProjectedPoint=projectTileWithElevation(translated_a_pos+vec2(1,0),ele);vec2 a=projectedPoint.xy/projectedPoint.w;vec2 b=offsetProjectedPoint.xy/offsetProjectedPoint.w;symbol_rotation=atan((b.y-a.y)/u_aspect_ratio,b.x-a.x);}highp float angle_sin=sin(segment_angle+symbol_rotation);highp float angle_cos=cos(segment_angle+symbol_rotation);mat2 rotation_matrix=mat2(angle_cos,-1.0*angle_sin,angle_sin,angle_cos);vec4 projected_pos;if (u_is_along_line || u_is_variable_anchor) {projected_pos=vec4(a_projected_pos.xy,ele,1.0);} else if (u_pitch_with_map) {projected_pos=u_label_plane_matrix*vec4(a_projected_pos.xy+u_translation,ele,1.0);} else {projected_pos=u_label_plane_matrix*projectTileWithElevation(a_projected_pos.xy+u_translation,ele);}float z=float(u_pitch_with_map)*projected_pos.z/projected_pos.w;float projectionScaling=1.0;\n#ifdef GLOBE\nif(u_pitch_with_map) {float anchor_pos_tile_y=(u_coord_matrix*vec4(projected_pos.xy/projected_pos.w,z,1.0)).y;projectionScaling=mix(projectionScaling,1.0/circumferenceRatioAtTileY(anchor_pos_tile_y)*u_pitched_scale,u_projection_transition);}\n#endif\nvec2 anchor_shift=a_anchoroffset/16.0;if (u_anchor_offset_is_map && !u_pitch_with_map) {highp float anchor_shift_len=length(anchor_shift);if (anchor_shift_len > 0.0) {vec4 anchorOffsetProjectedPoint=projectTileWithElevation(translated_a_pos+anchor_shift/anchor_shift_len,ele);vec2 sa=projectedPoint.xy/projectedPoint.w;vec2 sb=anchorOffsetProjectedPoint.xy/anchorOffsetProjectedPoint.w;highp float anchor_shift_angle=atan((sb.y-sa.y)/u_aspect_ratio,sb.x-sa.x);anchor_shift=vec2(cos(anchor_shift_angle),-sin(anchor_shift_angle))*anchor_shift_len;}}vec4 finalPos=u_coord_matrix*vec4(projected_pos.xy/projected_pos.w+rotation_matrix*(a_offset/32.0*max(a_minFontScale,fontScale)+a_pxoffset)*projectionScaling+anchor_shift,z,1.0);if(u_pitch_with_map) {finalPos=projectTileWithElevation(finalPos.xy,finalPos.z);}float gamma_scale=finalPos.w;gl_Position=finalPos;v_data0=a_tex/u_texsize;v_data1=vec3(gamma_scale,size,total_opacity);}"),
 	symbolTextAndIcon: prepare("#define SDF_PX 8.0\n#define SDF 1.0\n#define ICON 0.0\nuniform bool u_is_halo;uniform bool u_is_text;uniform sampler2D u_texture;uniform sampler2D u_texture_icon;uniform highp float u_gamma_scale;in vec4 v_data0;in highp vec3 v_data1;in float v_is_sdf;\n#pragma maplibre: define highp vec4 fill_color\n#pragma maplibre: define highp vec4 halo_color\n#pragma maplibre: define lowp float halo_width\n#pragma maplibre: define lowp float halo_blur\nvoid main() {\n#pragma maplibre: initialize highp vec4 fill_color\n#pragma maplibre: initialize highp vec4 halo_color\n#pragma maplibre: initialize lowp float halo_width\n#pragma maplibre: initialize lowp float halo_blur\nfloat total_opacity=v_data1[2];if (v_is_sdf==ICON) {vec2 tex_icon=v_data0.zw;fragColor=texture(u_texture_icon,tex_icon)*total_opacity;\n#ifdef OVERDRAW_INSPECTOR\nfragColor=vec4(1.0);\n#endif\nreturn;}vec2 tex=v_data0.xy;float EDGE_GAMMA=0.105/u_device_pixel_ratio;highp float gamma_scale=v_data1.x;float size=v_data1.y;float fontScale=size/24.0;highp float gamma=EDGE_GAMMA/(fontScale*u_gamma_scale);lowp float buff=(256.0-64.0)/256.0;lowp float dist=texture(u_texture,tex).a;lowp vec4 color_alpha_out,color_alpha_out_halo;if (u_is_text) {highp float gamma_scaled=gamma*gamma_scale;highp float alpha=smoothstep(buff-gamma_scaled,buff+gamma_scaled,dist);color_alpha_out=fill_color*(alpha*total_opacity);}if (u_is_halo) {highp float gamma_halo=(halo_blur*1.19/SDF_PX+EDGE_GAMMA)/(fontScale*u_gamma_scale);lowp float buff_halo=(6.0-halo_width/fontScale)/SDF_PX;highp float gamma_scaled_halo=gamma_halo*gamma_scale;highp float alpha_halo=smoothstep(buff_halo-gamma_scaled_halo,buff_halo+gamma_scaled_halo,dist);color_alpha_out_halo=halo_color*(alpha_halo*total_opacity);}if (u_is_text && u_is_halo) {fragColor=color_alpha_out+(1.-color_alpha_out.a)*color_alpha_out_halo;} else if (u_is_halo) {fragColor=color_alpha_out_halo;} else {fragColor=color_alpha_out;}\n#ifdef OVERDRAW_INSPECTOR\nfragColor=vec4(1.0);\n#endif\n}", "layout(location=0) in vec4 a_pos_offset;layout(location=1) in uvec4 a_data;layout(location=2) in vec3 a_projected_pos;layout(location=3) in uint a_fade_opacity;layout(location=4) in vec2 a_height_offset;layout(location=5) in vec2 a_anchoroffset;uniform bool u_is_size_zoom_constant;uniform bool u_is_size_feature_constant;uniform highp float u_size_t;uniform highp float u_size;uniform mat4 u_label_plane_matrix;uniform mat4 u_coord_matrix;uniform bool u_is_text;uniform bool u_pitch_with_map;uniform bool u_rotate_symbol;uniform vec2 u_texsize;uniform vec2 u_texsize_icon;uniform bool u_is_along_line;uniform bool u_is_variable_anchor;uniform vec2 u_translation;uniform float u_pitched_scale;uniform bool u_is_offset;uniform bool u_anchor_offset_is_map;out vec4 v_data0;out highp vec3 v_data1;out float v_is_sdf;\n#pragma maplibre: define highp vec4 fill_color\n#pragma maplibre: define highp vec4 halo_color\n#pragma maplibre: define lowp float opacity\n#pragma maplibre: define lowp float halo_width\n#pragma maplibre: define lowp float halo_blur\nvoid main() {\n#pragma maplibre: initialize highp vec4 fill_color\n#pragma maplibre: initialize highp vec4 halo_color\n#pragma maplibre: initialize lowp float opacity\n#pragma maplibre: initialize lowp float halo_width\n#pragma maplibre: initialize lowp float halo_blur\nvec2 a_pos=a_pos_offset.xy;vec2 a_offset=a_pos_offset.zw;vec2 a_tex=vec2(a_data.xy);vec2 a_size=vec2(a_data.zw);float a_size_min=float(a_data.z >> 1u);float is_sdf=float(a_data.z & 1u);float ground_ele=get_elevation(a_pos);float ele=a_height_offset.x+a_height_offset.y*ground_ele;highp float segment_angle=-a_projected_pos[2];float size;if (!u_is_size_zoom_constant && !u_is_size_feature_constant) {size=mix(a_size_min,a_size[1],u_size_t)/128.0;} else if (u_is_size_zoom_constant && !u_is_size_feature_constant) {size=a_size_min/128.0;} else {size=u_size;}vec2 translated_a_pos=a_pos+u_translation;vec4 projectedPoint=projectTileWithElevation(translated_a_pos,ele);vec2 fade_opacity=unpack_opacity(a_fade_opacity);float visibility=calculate_visibility(ele < ground_ele ? projectTileWithElevation(translated_a_pos,ground_ele) : projectedPoint);float fade_change=mix(-u_symbol_fade_change,u_symbol_fade_change,fade_opacity[1]);float interpolated_fade_opacity=max(0.0,min(visibility,fade_opacity[0]+fade_change));float total_opacity=opacity*interpolated_fade_opacity;\n#ifdef HORIZON_FADE\ntotal_opacity*=horizon_fade(projectedPoint.w);\n#endif\nif (total_opacity < 0.1){gl_Position=vec4(-2.,-2.,-2.,1.);return;}highp float camera_to_anchor_distance=projectedPoint.w;highp float distance_ratio=u_pitch_with_map ?\ncamera_to_anchor_distance/u_camera_to_center_distance :\nu_camera_to_center_distance/camera_to_anchor_distance;highp float perspective_ratio=clamp(0.5+0.5*distance_ratio,0.0,4.0);if (!u_is_offset) {size*=perspective_ratio;}float fontScale=size/24.0;highp float symbol_rotation=0.0;if (u_rotate_symbol) {vec4 offsetProjectedPoint=projectTileWithElevation(translated_a_pos+vec2(1,0),ele);vec2 a=projectedPoint.xy/projectedPoint.w;vec2 b=offsetProjectedPoint.xy/offsetProjectedPoint.w;symbol_rotation=atan((b.y-a.y)/u_aspect_ratio,b.x-a.x);}highp float angle_sin=sin(segment_angle+symbol_rotation);highp float angle_cos=cos(segment_angle+symbol_rotation);mat2 rotation_matrix=mat2(angle_cos,-1.0*angle_sin,angle_sin,angle_cos);vec4 projected_pos;if (u_is_along_line || u_is_variable_anchor) {projected_pos=vec4(a_projected_pos.xy,ele,1.0);} else if (u_pitch_with_map) {projected_pos=u_label_plane_matrix*vec4(a_projected_pos.xy+u_translation,ele,1.0);} else {projected_pos=u_label_plane_matrix*projectTileWithElevation(a_projected_pos.xy+u_translation,ele);}float z=float(u_pitch_with_map)*projected_pos.z/projected_pos.w;float projectionScaling=1.0;\n#ifdef GLOBE\nif(u_pitch_with_map && !u_is_along_line) {float anchor_pos_tile_y=(u_coord_matrix*vec4(projected_pos.xy/projected_pos.w,z,1.0)).y;projectionScaling=mix(projectionScaling,1.0/circumferenceRatioAtTileY(anchor_pos_tile_y)*u_pitched_scale,u_projection_transition);}\n#endif\nvec2 anchor_shift=a_anchoroffset/16.0;if (u_anchor_offset_is_map && !u_pitch_with_map) {highp float anchor_shift_len=length(anchor_shift);if (anchor_shift_len > 0.0) {vec4 anchorOffsetProjectedPoint=projectTileWithElevation(translated_a_pos+anchor_shift/anchor_shift_len,ele);vec2 sa=projectedPoint.xy/projectedPoint.w;vec2 sb=anchorOffsetProjectedPoint.xy/anchorOffsetProjectedPoint.w;highp float anchor_shift_angle=atan((sb.y-sa.y)/u_aspect_ratio,sb.x-sa.x);anchor_shift=vec2(cos(anchor_shift_angle),-sin(anchor_shift_angle))*anchor_shift_len;}}vec4 finalPos=u_coord_matrix*vec4(projected_pos.xy/projected_pos.w+rotation_matrix*(a_offset/32.0*fontScale)*projectionScaling+anchor_shift,z,1.0);if(u_pitch_with_map) {finalPos=projectTileWithElevation(finalPos.xy,finalPos.z);}float gamma_scale=finalPos.w;gl_Position=finalPos;v_data0.xy=a_tex/u_texsize;v_data0.zw=a_tex/u_texsize_icon;v_data1=vec3(gamma_scale,size,total_opacity);v_is_sdf=is_sdf;}"),
-	terrain: prepare("uniform sampler2D u_texture;uniform vec4 u_fog_color;uniform vec4 u_horizon_color;uniform float u_fog_ground_blend;uniform float u_fog_ground_blend_opacity;uniform float u_horizon_fog_blend;uniform bool u_is_globe_mode;in vec2 v_texture_pos;in float v_fog_depth;in float v_relief;\n#ifdef SHADING\nin highp vec4 v_sun;in highp vec2 v_occlusion;\n#endif\nconst float gamma=2.2;vec4 gammaToLinear(vec4 color) {return pow(color,vec4(gamma));}vec4 linearToGamma(vec4 color) {return pow(color,vec4(1.0/gamma));}void main() {vec4 surface_color=texture(u_texture,vec2(v_texture_pos.x,1.0-v_texture_pos.y));surface_color.rgb*=v_relief;\n#ifdef SHADING\nvec4 shade=ground_shade(v_sun,v_occlusion);surface_color.rgb=surface_color.rgb*(1.0-shade.a)+shade.rgb*surface_color.a;\n#endif\nif (!u_is_globe_mode && u_fog_ground_blend_opacity > 0.0 && v_fog_depth > u_fog_ground_blend) {vec4 surface_color_linear=gammaToLinear(surface_color);float blend_color=smoothstep(0.0,1.0,max((v_fog_depth-u_horizon_fog_blend)/(1.0-u_horizon_fog_blend),0.0));vec4 fog_horizon_color_linear=mix(gammaToLinear(u_fog_color),gammaToLinear(u_horizon_color),blend_color);float factor_fog=max(v_fog_depth-u_fog_ground_blend,0.0)/(1.0-u_fog_ground_blend);fragColor=linearToGamma(mix(surface_color_linear,fog_horizon_color_linear,pow(factor_fog,2.0)*u_fog_ground_blend_opacity));} else {fragColor=surface_color;}fragColor=mix(u_fog_color,fragColor,horizon_fade(1.0/gl_FragCoord.w));}", "layout(location=0) in vec3 a_pos3d;uniform mat4 u_fog_matrix;uniform float u_ele_delta;out vec2 v_texture_pos;out float v_fog_depth;uniform highp vec4 u_relief;uniform highp vec2 u_relief_scale;out float v_relief;float relief_shade(vec2 pos) {const float step=64.0;highp float dx=get_elevation(pos+vec2(step,0.0))-get_elevation(pos-vec2(step,0.0));highp float dy=get_elevation(pos+vec2(0.0,step))-get_elevation(pos-vec2(0.0,step));highp vec3 n=normalize(vec3(-dx,-dy,2.0*step*u_relief_scale.x));float floor_light=1.0-u_relief_scale.y;float slope=mix(floor_light,1.0,clamp(dot(n,u_relief.xyz),0.0,1.0));float level=mix(floor_light,1.0,clamp(u_relief.z,0.0,1.0));return clamp(mix(1.0,slope/max(level,0.05),u_relief.w),0.3,1.5);}\n#ifdef SHADING\nuniform mat4 u_sun_matrix;uniform mat4 u_occlusion_matrix;out highp vec4 v_sun;out highp vec2 v_occlusion;\n#endif\nvoid main() {float ele=get_elevation(a_pos3d.xy);float ele_delta=a_pos3d.z==1.0 ? u_ele_delta : 0.0;v_texture_pos=a_pos3d.xy/8192.0;v_relief=u_relief.w > 0.0 ? relief_shade(a_pos3d.xy) : 1.0;gl_Position=projectTileFor3D(a_pos3d.xy,ele-ele_delta);vec4 pos=u_fog_matrix*vec4(a_pos3d.xy,ele,1.0);v_fog_depth=pos.z/pos.w*0.5+0.5;\n#ifdef SHADING\nv_sun=u_sun_matrix*vec4(a_pos3d.xy,ele,1.0);v_occlusion=(u_occlusion_matrix*vec4(a_pos3d.xy,0.0,1.0)).xy;\n#endif\n}"),
+	terrain: prepare("uniform sampler2D u_texture;in vec2 v_texture_pos;in float v_relief;\n#ifdef SHADING\nin highp vec4 v_sun;in highp vec2 v_occlusion;\n#endif\nuniform vec4 u_fog_color;void main() {vec4 surface_color=texture(u_texture,vec2(v_texture_pos.x,1.0-v_texture_pos.y));surface_color.rgb*=v_relief;\n#ifdef SHADING\nvec4 shade=ground_shade(v_sun,v_occlusion);surface_color.rgb=surface_color.rgb*(1.0-shade.a)+shade.rgb*surface_color.a;\n#endif\nfragColor=mix(u_fog_color,surface_color,horizon_fade(1.0/gl_FragCoord.w));}", "layout(location=0) in vec3 a_pos3d;uniform float u_ele_delta;out vec2 v_texture_pos;invariant gl_Position;uniform highp vec4 u_relief;uniform highp vec2 u_relief_scale;out float v_relief;float relief_shade(vec2 pos) {const float step=64.0;highp float dx=get_elevation(pos+vec2(step,0.0))-get_elevation(pos-vec2(step,0.0));highp float dy=get_elevation(pos+vec2(0.0,step))-get_elevation(pos-vec2(0.0,step));highp vec3 n=normalize(vec3(-dx,-dy,2.0*step*u_relief_scale.x));float floor_light=1.0-u_relief_scale.y;float slope=mix(floor_light,1.0,clamp(dot(n,u_relief.xyz),0.0,1.0));float level=mix(floor_light,1.0,clamp(u_relief.z,0.0,1.0));return clamp(mix(1.0,slope/max(level,0.05),u_relief.w),0.3,1.5);}\n#ifdef SHADING\nuniform mat4 u_sun_matrix;uniform mat4 u_occlusion_matrix;out highp vec4 v_sun;out highp vec2 v_occlusion;\n#endif\nvoid main() {float ele=get_elevation(a_pos3d.xy);float ele_delta=a_pos3d.z==1.0 ? u_ele_delta : 0.0;v_texture_pos=a_pos3d.xy/8192.0;v_relief=u_relief.w > 0.0 ? relief_shade(a_pos3d.xy) : 1.0;gl_Position=projectTileFor3D(a_pos3d.xy,ele-ele_delta);\n#ifdef SHADING\nv_sun=u_sun_matrix*vec4(a_pos3d.xy,ele,1.0);v_occlusion=(u_occlusion_matrix*vec4(a_pos3d.xy,0.0,1.0)).xy;\n#endif\n}"),
 	terrainDepth: prepare("in float v_depth;const highp vec4 bitSh=vec4(256.*256.*256.,256.*256.,256.,1.);const highp vec4 bitMsk=vec4(0.,vec3(1./256.0));highp vec4 pack(highp float value) {highp vec4 comp=fract(value*bitSh);comp-=comp.xxyz*bitMsk;return comp;}void main() {fragColor=pack(v_depth);}", "layout(location=0) in vec3 a_pos3d;uniform float u_ele_delta;out float v_depth;void main() {float ele=get_elevation(a_pos3d.xy);float ele_delta=a_pos3d.z==1.0 ? u_ele_delta : 0.0;gl_Position=projectTileFor3D(a_pos3d.xy,ele-ele_delta);v_depth=gl_Position.z/gl_Position.w;}"),
 	terrainHeight: prepare("in highp float v_elevation;void main() {fragColor=vec4(v_elevation,0.0,0.0,1.0);}", "layout(location=0) in vec3 a_pos3d;uniform vec4 u_tile_bounds;out highp float v_elevation;void main() {v_elevation=get_elevation(a_pos3d.xy);vec2 position=u_tile_bounds.xy+a_pos3d.xy/8192.0*u_tile_bounds.zw;gl_Position=vec4(position.x*2.0-1.0,1.0-position.y*2.0,0.0,1.0);}"),
 	atmosphere: prepare("#ifdef GL_ES\nprecision highp float;\n#endif\nin vec3 view_direction;uniform vec3 u_sun_pos;uniform vec3 u_globe_position;uniform float u_globe_radius;uniform float u_atmosphere_blend;/**Shader use from https:*Made some change to adapt to MapLibre Globe geometry*/const float PI=3.141592653589793;const int iSteps=5;const int jSteps=3;/*radius of the planet*/const float EARTH_RADIUS=6371e3;/*radius of the atmosphere*/const float ATMOS_RADIUS=6471e3;vec2 rsi(vec3 r0,vec3 rd,float sr) {float a=dot(rd,rd);float b=2.0*dot(rd,r0);float c=dot(r0,r0)-(sr*sr);float d=(b*b)-4.0*a*c;if (d < 0.0) return vec2(1e5,-1e5);return vec2((-b-sqrt(d))/(2.0*a),(-b+sqrt(d))/(2.0*a));}vec4 atmosphere(vec3 r,vec3 r0,vec3 pSun,float iSun,float rPlanet,float rAtmos,vec3 kRlh,float kMie,float shRlh,float shMie,float g) {pSun=normalize(pSun);r=normalize(r);vec2 p=rsi(r0,r,rAtmos);if (p.x > p.y) {return vec4(0.0,0.0,0.0,1.0);}if (p.x < 0.0) {p.x=0.0;}vec3 pos=r0+r*p.x;vec2 p2=rsi(r0,r,rPlanet);if (p2.x <=p2.y && p2.x > 0.0) {p.y=min(p.y,p2.x);}float iStepSize=(p.y-p.x)/float(iSteps);float iTime=p.x+iStepSize*0.5;vec3 totalRlh=vec3(0,0,0);vec3 totalMie=vec3(0,0,0);float iOdRlh=0.0;float iOdMie=0.0;float mu=dot(r,pSun);float mumu=mu*mu;float gg=g*g;float pRlh=3.0/(16.0*PI)*(1.0+mumu);float pMie=3.0/(8.0*PI)*((1.0-gg)*(mumu+1.0))/(pow(1.0+gg-2.0*mu*g,1.5)*(2.0+gg));for (int i=0; i < iSteps; i++) {vec3 iPos=r0+r*iTime;float iHeight=length(iPos)-rPlanet;float odStepRlh=exp(-iHeight/shRlh)*iStepSize;float odStepMie=exp(-iHeight/shMie)*iStepSize;iOdRlh+=odStepRlh;iOdMie+=odStepMie;float jStepSize=rsi(iPos,pSun,rAtmos).y/float(jSteps);float jTime=jStepSize*0.5;float jOdRlh=0.0;float jOdMie=0.0;for (int j=0; j < jSteps; j++) {vec3 jPos=iPos+pSun*jTime;float jHeight=length(jPos)-rPlanet;jOdRlh+=exp(-jHeight/shRlh)*jStepSize;jOdMie+=exp(-jHeight/shMie)*jStepSize;jTime+=jStepSize;}vec3 attn=exp(-(kMie*(iOdMie+jOdMie)+kRlh*(iOdRlh+jOdRlh)));totalRlh+=odStepRlh*attn;totalMie+=odStepMie*attn;iTime+=iStepSize;}float opacity=exp(-(length(kRlh)*length(totalRlh)+kMie*length(totalMie)));vec3 color=iSun*(pRlh*kRlh*totalRlh+pMie*kMie*totalMie);return vec4(color,opacity);}void main() {vec3 scale_camera_pos=-u_globe_position*EARTH_RADIUS/u_globe_radius;vec4 color=atmosphere(normalize(view_direction),scale_camera_pos,u_sun_pos,22.0,EARTH_RADIUS,ATMOS_RADIUS,vec3(5.5e-6,13.0e-6,22.4e-6),21e-6,8e3,1.2e3,0.758\n);color.rgb=1.0-exp(-1.0*color.rgb);color=pow(color,vec4(1.0/2.2));fragColor=vec4(color.rgb,1.0-color.a)*u_atmosphere_blend;}", "layout(location=0) in vec2 a_pos;uniform mat4 u_inv_proj_matrix;out vec3 view_direction;void main() {view_direction=(u_inv_proj_matrix*vec4(a_pos,0.0,1.0)).xyz;gl_Position=vec4(a_pos,0.0,1.0);}"),
-	sky: prepare("uniform vec4 u_sky_color;uniform vec4 u_horizon_color;uniform vec2 u_horizon;uniform vec2 u_horizon_normal;uniform float u_sky_horizon_blend;uniform float u_sky_blend;uniform vec3 u_globe_position;uniform float u_globe_radius;uniform float u_atmosphere_blend;in vec3 v_view_direction;const float ATMOSPHERE_HEIGHT_TO_GLOBE_RADIUS=100000.0/6371000.0;void main() {float x=gl_FragCoord.x;float y=gl_FragCoord.y;float blend=(y-u_horizon.y)*u_horizon_normal.y+(x-u_horizon.x)*u_horizon_normal.x;float opacity=1.0;if (u_sky_blend > 0.0) {vec3 ray=normalize(v_view_direction);float globe_distance=length(u_globe_position);float angle_to_globe_center=acos(clamp(dot(ray,u_globe_position)/globe_distance,-1.0,1.0));float horizon_angle=asin(min(u_globe_radius/globe_distance,1.0));blend=mix(blend,((angle_to_globe_center-horizon_angle)*u_camera_to_center_distance+1.0)*u_device_pixel_ratio,u_sky_blend);float closest_approach=max(dot(ray,u_globe_position),0.0);float lowest_altitude=sqrt(max(globe_distance*globe_distance-closest_approach*closest_approach,0.0))-u_globe_radius;float atmosphere_height=u_globe_radius*ATMOSPHERE_HEIGHT_TO_GLOBE_RADIUS;float inside_atmosphere=1.0-smoothstep(atmosphere_height,10.0*atmosphere_height,globe_distance-u_globe_radius);float through_atmosphere=1.0-smoothstep(0.0,atmosphere_height,lowest_altitude);opacity=inside_atmosphere*through_atmosphere*(1.0-u_atmosphere_blend);}if (blend > 0.0) {if (blend < u_sky_horizon_blend) {fragColor=mix(u_sky_color,u_horizon_color,pow(1.0-blend/u_sky_horizon_blend,2.0));} else {fragColor=u_sky_color;}}fragColor*=mix(1.0,opacity,u_sky_blend);}", "layout(location=0) in vec2 a_pos;uniform mat4 u_inv_proj_matrix;out vec3 v_view_direction;void main() {v_view_direction=(u_inv_proj_matrix*vec4(a_pos,0.0,1.0)).xyz;gl_Position=vec4(a_pos,1.0,1.0);}")
+	sky: prepare("uniform vec4 u_sky_color;uniform vec4 u_horizon_color;uniform vec2 u_horizon;uniform vec2 u_horizon_normal;uniform float u_sky_horizon_blend;uniform float u_sky_blend;uniform vec3 u_globe_position;uniform float u_globe_radius;uniform float u_atmosphere_blend;in vec3 v_view_direction;const float ATMOSPHERE_HEIGHT_TO_GLOBE_RADIUS=100000.0/6371000.0;void main() {float x=gl_FragCoord.x;float y=gl_FragCoord.y;float blend=(y-u_horizon.y)*u_horizon_normal.y+(x-u_horizon.x)*u_horizon_normal.x;float opacity=1.0;if (u_sky_blend > 0.0) {vec3 ray=normalize(v_view_direction);float globe_distance=length(u_globe_position);float angle_to_globe_center=acos(clamp(dot(ray,u_globe_position)/globe_distance,-1.0,1.0));float horizon_angle=asin(min(u_globe_radius/globe_distance,1.0));blend=mix(blend,((angle_to_globe_center-horizon_angle)*u_camera_to_center_distance+1.0)*u_device_pixel_ratio,u_sky_blend);float closest_approach=max(dot(ray,u_globe_position),0.0);float lowest_altitude=sqrt(max(globe_distance*globe_distance-closest_approach*closest_approach,0.0))-u_globe_radius;float atmosphere_height=u_globe_radius*ATMOSPHERE_HEIGHT_TO_GLOBE_RADIUS;float inside_atmosphere=1.0-smoothstep(atmosphere_height,10.0*atmosphere_height,globe_distance-u_globe_radius);float through_atmosphere=1.0-smoothstep(0.0,atmosphere_height,lowest_altitude);opacity=inside_atmosphere*through_atmosphere*(1.0-u_atmosphere_blend);}if (blend > 0.0) {if (blend < u_sky_horizon_blend) {fragColor=mix(u_sky_color,u_horizon_color,pow(1.0-blend/u_sky_horizon_blend,2.0));} else {fragColor=u_sky_color;}}fragColor*=mix(1.0,opacity,u_sky_blend);}", "layout(location=0) in vec2 a_pos;uniform mat4 u_inv_proj_matrix;out vec3 v_view_direction;void main() {v_view_direction=(u_inv_proj_matrix*vec4(a_pos,0.0,1.0)).xyz;gl_Position=vec4(a_pos,1.0,1.0);}"),
+	fog: prepare("uniform vec4 u_fog_color;uniform vec4 u_horizon_color;uniform float u_fog_ground_blend;uniform float u_fog_ground_blend_opacity;uniform float u_horizon_fog_blend;in vec2 v_fog_pos;const float gamma=2.2;vec4 gammaToLinear(vec4 color) {return pow(color,vec4(gamma));}vec4 linearToGamma(vec4 color) {return pow(color,vec4(1.0/gamma));}void main() {float fog_depth=v_fog_pos.x/v_fog_pos.y*0.5+0.5;if (fog_depth <=u_fog_ground_blend) {discard;}float blend_color=u_horizon_fog_blend < 1.0 ? smoothstep(u_horizon_fog_blend,1.0,fog_depth) : 0.0;vec4 fog_horizon_color_linear=mix(gammaToLinear(u_fog_color),gammaToLinear(u_horizon_color),blend_color);float factor_fog=clamp((fog_depth-u_fog_ground_blend)/(1.0-u_fog_ground_blend),0.0,1.0);fragColor=linearToGamma(fog_horizon_color_linear)*pow(factor_fog,2.0)*u_fog_ground_blend_opacity;}", "layout(location=0) in vec3 a_pos3d;uniform mat4 u_fog_matrix;uniform float u_ele_delta;out vec2 v_fog_pos;invariant gl_Position;void main() {float ele=get_elevation(a_pos3d.xy);float ele_delta=a_pos3d.z==1.0 ? u_ele_delta : 0.0;gl_Position=projectTileFor3D(a_pos3d.xy,ele-ele_delta);v_fog_pos=(u_fog_matrix*vec4(a_pos3d.xy,ele,1.0)).zw;}")
 };
 /** Expand #pragmas to #ifdefs, extract attributes and uniforms */
 function prepare(fragmentSource, vertexSource) {
@@ -46934,6 +47103,9 @@ var MercatorProjection = class {
 	get worldCoordinateHelper() {
 		return this._worldCoordinateHelper;
 	}
+	getTransitionStateForZoom() {
+		return 0;
+	}
 	get useSubdivision() {
 		return false;
 	}
@@ -47010,6 +47182,9 @@ var VerticalPerspectiveProjection = class {
 	get transitionState() {
 		return 1;
 	}
+	getTransitionStateForZoom() {
+		return 1;
+	}
 	get useSubdivision() {
 		return true;
 	}
@@ -47070,7 +47245,12 @@ var GlobeProjection = class extends Evented {
 		this._verticalPerspectiveProjection = new VerticalPerspectiveProjection();
 	}
 	get transitionState() {
-		const currentProjectionSpecValue = this.properties.get("type");
+		return this._getTransitionState(this.properties.get("type"));
+	}
+	getTransitionStateForZoom(zoom) {
+		return this._getTransitionState(this._transitioning.possiblyEvaluate(new EvaluationParameters(zoom, { now: now() })).get("type"));
+	}
+	_getTransitionState(currentProjectionSpecValue) {
 		if (typeof currentProjectionSpecValue === "string" && currentProjectionSpecValue === "mercator") return 0;
 		if (typeof currentProjectionSpecValue === "string" && currentProjectionSpecValue === "vertical-perspective") return 1;
 		if (currentProjectionSpecValue instanceof ProjectionDefinition) {
@@ -47198,7 +47378,7 @@ const MOVING_PLACEMENT_INTERVAL = 300;
 * The Style base class
 */
 var Style = class extends Evented {
-	constructor(map, options = {}) {
+	constructor(map, store, options = {}) {
 		super();
 		this._symbolClip = null;
 		this._rtlPluginLoaded = () => {
@@ -47208,6 +47388,8 @@ var Style = class extends Evented {
 			}
 		};
 		this.map = map;
+		this._store = store;
+		this._store.setState({ style: createStyleState(options) });
 		this.dispatcher = new Dispatcher(getGlobalWorkerPool(), map._getMapId()).setEventedParent(this);
 		this.dispatcher.registerMessageHandler("GG", (mapId, params) => {
 			return this.getGlyphs(mapId, params);
@@ -47333,7 +47515,7 @@ var Style = class extends Evented {
 			const visibilityAffectingGlobalStateRefs = layer.getVisibilityAffectingGlobalStateRefs();
 			for (const ref of globalStateRefs) {
 				if (layoutAffectingGlobalStateRefs.has(ref)) sourceIdsToReload.add(layer.source);
-				if (paintAffectingGlobalStateRefs.has(ref)) for (const { name, value } of paintAffectingGlobalStateRefs.get(ref)) this._updatePaintProperty(layer, name, value, { validate: false });
+				if (paintAffectingGlobalStateRefs.has(ref)) for (const { name, value } of paintAffectingGlobalStateRefs.get(ref)) this._updatePaintProperty(layer, name, value);
 				if (visibilityAffectingGlobalStateRefs?.has(ref)) {
 					layer.recalculateVisibility();
 					this._updateLayer(layer);
@@ -47353,6 +47535,7 @@ var Style = class extends Evented {
 		}
 	}
 	async loadURL(url, options = {}, previousStyle) {
+		this._setDefinition(url, options);
 		this.fire(new MapStyleDataEvent("dataloading"));
 		options.validate = typeof options.validate === "boolean" ? options.validate : true;
 		this._loadStyleRequest = new AbortController();
@@ -47369,6 +47552,7 @@ var Style = class extends Evented {
 		}
 	}
 	loadJSON(json, options = {}, previousStyle) {
+		this._setDefinition(json, options);
 		this.fire(new MapStyleDataEvent("dataloading"));
 		this._frameRequest = new AbortController();
 		browser.frameAsync(this._frameRequest, this.map._ownerWindow).then(() => {
@@ -47376,6 +47560,20 @@ var Style = class extends Evented {
 			options.validate = options.validate !== false;
 			this._load(json, options, previousStyle);
 		}).catch(() => {});
+	}
+	/**
+	* Records in the map's state what the style is loading from, see `StyleState.definition`, with the options it
+	* loads with on top of those it was created with.
+	*/
+	_setDefinition(definition, options) {
+		this._store.setState((state) => ({ style: {
+			...state.style,
+			definition,
+			options: {
+				...state.style.options,
+				...options
+			}
+		} }));
 	}
 	loadEmpty() {
 		this.fire(new MapStyleDataEvent("dataloading"));
@@ -48009,7 +48207,7 @@ var Style = class extends Evented {
 			this._updateLayer(layer);
 			return;
 		}
-		if (this._validate(validateStyle.filter, `layers.${layer.id}.filter`, filter, null, options)) return;
+		if (this._validate(validateStyle.filter, `layers.${layer.id}.filter`, filter, { layerType: layer.type }, options)) return;
 		layer.setFilter(clone(filter));
 		this._updateLayer(layer);
 	}
@@ -48029,7 +48227,8 @@ var Style = class extends Evented {
 			return;
 		}
 		if (deepEqual(layer.getLayoutProperty(name), value)) return;
-		layer.setLayoutProperty(name, value, options);
+		if (name !== "visibility" && value !== null && value !== void 0 && this._validateLayerProperty(layer, validateStyle.layoutProperty, `layers.${layer.id}.layout.${name}`, name, value, options)) return;
+		layer.setLayoutProperty(name, value);
 		this._updateLayer(layer);
 	}
 	/**
@@ -48054,10 +48253,11 @@ var Style = class extends Evented {
 			return;
 		}
 		if (deepEqual(layer.getPaintProperty(name), value)) return;
-		this._updatePaintProperty(layer, name, value, options);
+		if (value !== null && value !== void 0 && this._validateLayerProperty(layer, validateStyle.paintProperty, `layers.${layer.id}.paint.${name}`, name, value, options)) return;
+		this._updatePaintProperty(layer, name, value);
 	}
-	_updatePaintProperty(layer, name, value, options = {}) {
-		if (layer.setPaintProperty(name, value, options)) this._updateLayer(layer);
+	_updatePaintProperty(layer, name, value) {
+		if (layer.setPaintProperty(name, value)) this._updateLayer(layer);
 		if (isRasterStyleLayer(layer) && name === "raster-fade-duration") this.tileManagers[layer.source].setRasterFadeDuration(value);
 		this._changed = true;
 		this._updatedPaintProps[layer.id] = true;
@@ -48275,7 +48475,8 @@ var Style = class extends Evented {
 				...this.stylesheet.transition
 			}
 		};
-		this.light.setLight(lightOptions, options);
+		if (!this.light.setLight(lightOptions, options)) return;
+		this.stylesheet.light = this.light.getLight();
 		this.light.updateTransitions(parameters);
 	}
 	getProjection() {
@@ -48340,7 +48541,29 @@ var Style = class extends Evented {
 			...props
 		}, options);
 	}
+	/**
+	* @internal
+	* Validates a layout or paint property value of a layer, firing what it finds on the layer.
+	* @returns whether validation failed
+	*/
+	_validateLayerProperty(layer, validate, key, name, value, options) {
+		return validateAndEmit(layer, validate, {
+			key,
+			layerType: layer.type,
+			objectKey: name,
+			value
+		}, options);
+	}
 	_remove(mapRemoved = true) {
+		this._detach();
+		if (mapRemoved) this.dispatcher.broadcast("RM", void 0);
+		this.dispatcher.remove(mapRemoved);
+	}
+	/**
+	* Cancels pending requests and detaches the style from the RTL plugin, the map, and its sources, layers and images.
+	* Shared by `_remove` and `destroy`, so that nothing global keeps the style alive after either.
+	*/
+	_detach() {
 		if (this._frameRequest) {
 			this._frameRequest.abort();
 			this._frameRequest = null;
@@ -48362,8 +48585,6 @@ var Style = class extends Evented {
 		}
 		this.imageManager.setEventedParent(null);
 		this.setEventedParent(null);
-		if (mapRemoved) this.dispatcher.broadcast("RM", void 0);
-		this.dispatcher.remove(mapRemoved);
 	}
 	_clearSource(id) {
 		this.tileManagers[id].clearTiles();
@@ -48556,37 +48777,18 @@ var Style = class extends Evented {
 	* Destroys all internal resources of the style (sources, images, layers, etc.)
 	*/
 	destroy() {
-		if (this._frameRequest) {
-			this._frameRequest.abort();
-			this._frameRequest = null;
-		}
-		if (this._loadStyleRequest) {
-			this._loadStyleRequest.abort();
-			this._loadStyleRequest = null;
-		}
-		if (this._spriteRequest) {
-			this._spriteRequest.abort();
-			this._spriteRequest = null;
-		}
-		for (const id in this.tileManagers) {
-			const tileManager = this.tileManagers[id];
-			tileManager.setEventedParent(null);
-			tileManager.onRemove(this.map);
-		}
+		this._detach();
 		this.tileManagers = Object.create(null);
 		if (this.imageManager) {
-			this.imageManager.setEventedParent(null);
 			this.imageManager.destroy();
 			this.patternAtlas.destroy();
 		}
 		if (this.glyphManager) this.glyphManager.destroy();
 		for (const layerId in this._layers) {
 			const layer = this._layers[layerId];
-			layer.setEventedParent(null);
 			if (layer.onRemove) layer.onRemove(this.map);
 		}
 		this._setInitialValues();
-		this.setEventedParent(null);
 		this.dispatcher.unregisterMessageHandler("GG");
 		this.dispatcher.unregisterMessageHandler("GI");
 		this.dispatcher.unregisterMessageHandler("GDA");
@@ -49904,13 +50106,7 @@ const terrainPreludeUniforms = (context, locations) => ({
 const terrainUniforms = (context, locations) => ({
 	"u_texture": new Uniform1i(context, locations.u_texture),
 	"u_ele_delta": new Uniform1f(context, locations.u_ele_delta),
-	"u_fog_matrix": new UniformMatrix4f(context, locations.u_fog_matrix),
 	"u_fog_color": new UniformColor(context, locations.u_fog_color),
-	"u_fog_ground_blend": new Uniform1f(context, locations.u_fog_ground_blend),
-	"u_fog_ground_blend_opacity": new Uniform1f(context, locations.u_fog_ground_blend_opacity),
-	"u_horizon_color": new UniformColor(context, locations.u_horizon_color),
-	"u_horizon_fog_blend": new Uniform1f(context, locations.u_horizon_fog_blend),
-	"u_is_globe_mode": new Uniform1f(context, locations.u_is_globe_mode),
 	"u_relief": new Uniform4f(context, locations.u_relief),
 	"u_relief_scale": new Uniform2f(context, locations.u_relief_scale),
 	...locations.u_sun_matrix ? {
@@ -49920,16 +50116,10 @@ const terrainUniforms = (context, locations) => ({
 });
 const terrainDepthUniforms = (context, locations) => ({ "u_ele_delta": new Uniform1f(context, locations.u_ele_delta) });
 const terrainHeightUniforms = (context, locations) => ({ "u_tile_bounds": new Uniform4f(context, locations.u_tile_bounds) });
-const terrainUniformValues = (eleDelta, fogMatrix, sky, pitch, isGlobeMode, relief = NO_RELIEF) => ({
+const terrainUniformValues = (eleDelta, sky, relief = NO_RELIEF) => ({
 	"u_texture": 0,
 	"u_ele_delta": eleDelta,
-	"u_fog_matrix": fogMatrix,
 	"u_fog_color": sky ? sky["fog-color"] : Color.white,
-	"u_fog_ground_blend": sky ? sky["fog-ground-blend"] : 1,
-	"u_fog_ground_blend_opacity": isGlobeMode ? 0 : sky ? calculateFogBlendOpacity(pitch) : 0,
-	"u_horizon_color": sky ? sky["horizon-color"] : Color.white,
-	"u_horizon_fog_blend": sky ? sky["horizon-fog-blend"] : 1,
-	"u_is_globe_mode": isGlobeMode ? 1 : 0,
 	"u_relief": relief.light,
 	"u_relief_scale": relief.scale
 });
@@ -50417,16 +50607,19 @@ const colorReliefUniformValues = (layer, dem, colorRampSize = 0) => {
 };
 // src/webgl/program/line_program.ts
 const lineUniforms = (context, locations) => ({
+	"u_occlusion_opacity": new Uniform1f(context, locations.u_occlusion_opacity),
 	"u_translation": new Uniform2f(context, locations.u_translation),
 	"u_ratio": new Uniform1f(context, locations.u_ratio)
 });
 const lineGradientUniforms = (context, locations) => ({
+	"u_occlusion_opacity": new Uniform1f(context, locations.u_occlusion_opacity),
 	"u_translation": new Uniform2f(context, locations.u_translation),
 	"u_ratio": new Uniform1f(context, locations.u_ratio),
 	"u_image": new Uniform1i(context, locations.u_image),
 	"u_image_height": new Uniform1f(context, locations.u_image_height)
 });
 const linePatternUniforms = (context, locations) => ({
+	"u_occlusion_opacity": new Uniform1f(context, locations.u_occlusion_opacity),
 	"u_translation": new Uniform2f(context, locations.u_translation),
 	"u_texsize": new Uniform2f(context, locations.u_texsize),
 	"u_ratio": new Uniform1f(context, locations.u_ratio),
@@ -50435,6 +50628,7 @@ const linePatternUniforms = (context, locations) => ({
 	"u_fade": new Uniform1f(context, locations.u_fade)
 });
 const lineSDFUniforms = (context, locations) => ({
+	"u_occlusion_opacity": new Uniform1f(context, locations.u_occlusion_opacity),
 	"u_translation": new Uniform2f(context, locations.u_translation),
 	"u_ratio": new Uniform1f(context, locations.u_ratio),
 	"u_image": new Uniform1i(context, locations.u_image),
@@ -50446,6 +50640,7 @@ const lineSDFUniforms = (context, locations) => ({
 	"u_lineatlas_height": new Uniform1f(context, locations.u_lineatlas_height)
 });
 const lineGradientSDFUniforms = (context, locations) => ({
+	"u_occlusion_opacity": new Uniform1f(context, locations.u_occlusion_opacity),
 	"u_translation": new Uniform2f(context, locations.u_translation),
 	"u_ratio": new Uniform1f(context, locations.u_ratio),
 	"u_image": new Uniform1i(context, locations.u_image),
@@ -50461,7 +50656,8 @@ const lineGradientSDFUniforms = (context, locations) => ({
 const lineUniformValues = (projectedCamera, tile, layer, ratioScale) => {
 	return {
 		"u_translation": calculateTranslation(projectedCamera, tile, layer),
-		"u_ratio": ratioScale / pixelsToTileUnits(tile, 1, projectedCamera.zoom)
+		"u_ratio": ratioScale / pixelsToTileUnits(tile, 1, projectedCamera.zoom),
+		"u_occlusion_opacity": 1
 	};
 };
 const lineGradientUniformValues = (projectedCamera, tile, layer, ratioScale, imageHeight) => {
@@ -50483,7 +50679,8 @@ const linePatternUniformValues = (projectedCamera, tile, layer, ratioScale, cros
 			crossfade.fromScale,
 			crossfade.toScale
 		],
-		"u_fade": crossfade.t
+		"u_fade": crossfade.t,
+		"u_occlusion_opacity": 1
 	};
 };
 const lineSDFUniformValues = (projectedCamera, lineAtlas, tile, layer, ratioScale, crossfade) => {
@@ -50692,10 +50889,31 @@ const skyUniforms = (context, locations) => ({
 	"u_globe_radius": new Uniform1f(context, locations.u_globe_radius),
 	"u_atmosphere_blend": new Uniform1f(context, locations.u_atmosphere_blend)
 });
+/** Minimum `sin(pitch)` for projecting the ground far plane onto the screen without dividing near 0 or 180 degrees. */
+const MIN_PITCH_SIN = 1e-6;
+/** CSS-pixel overlap behind the ground far-clip edge so the sky leaves no transparent 1-pixel crack. */
+const HORIZON_OVERLAP_PX = 1;
+/**
+* Pixel height of the mercator sky horizon above screen center, matching where the ground meets the far clipping
+* plane when `farZ` reaches past `getMercatorHorizon` (for example at high zoom or pitch above 90 degrees).
+*/
+function getMercatorSkyHorizon(projectedCamera) {
+	const mercatorHorizon = getMercatorHorizon(projectedCamera);
+	const rendered = renderedProjectedCamera(projectedCamera);
+	if (rendered.projection !== "mercator") return mercatorHorizon;
+	const sinPitch = Math.sin(rendered.pitchInRadians);
+	if (sinPitch <= MIN_PITCH_SIN) return mercatorHorizon;
+	const cosPitch = Math.cos(rendered.pitchInRadians);
+	const groundElevation = Math.min(0, rendered.elevation, rendered.minElevationForCurrentTile);
+	const cameraHeightPx = rendered.cameraToCenterDistance * cosPitch + (rendered.elevation - groundElevation) * rendered.pixelsPerMeter;
+	if (cameraHeightPx <= 0) return mercatorHorizon;
+	const farHorizon = rendered.cameraToCenterDistance * (cosPitch - cameraHeightPx / rendered.farZ) / sinPitch - HORIZON_OVERLAP_PX;
+	return Math.max(mercatorHorizon, farHorizon);
+}
 const skyUniformValues = (sky, projectedCamera, pixelRatio) => {
 	const cosRoll = Math.cos(projectedCamera.rollInRadians);
 	const sinRoll = Math.sin(projectedCamera.rollInRadians);
-	const mercatorHorizon = getMercatorHorizon(projectedCamera);
+	const mercatorHorizon = getMercatorSkyHorizon(projectedCamera);
 	const skyBlend = getCameraMath(projectedCamera).getProjectionData(projectedCamera, {
 		overscaledTileID: null,
 		applyGlobeMatrix: true,
@@ -50716,6 +50934,32 @@ const skyUniformValues = (sky, projectedCamera, pixelRatio) => {
 		"u_atmosphere_blend": sky["atmosphere-blend"] * getAtmosphereAltitudeBlend(length$4(globePosition) - globeRadius, globeRadius)
 	};
 };
+// src/webgl/program/fog_program.ts
+const fogUniforms = (context, locations) => ({
+	"u_ele_delta": new Uniform1f(context, locations.u_ele_delta),
+	"u_fog_matrix": new UniformMatrix4f(context, locations.u_fog_matrix),
+	"u_fog_color": new UniformColor(context, locations.u_fog_color),
+	"u_fog_ground_blend": new Uniform1f(context, locations.u_fog_ground_blend),
+	"u_fog_ground_blend_opacity": new Uniform1f(context, locations.u_fog_ground_blend_opacity),
+	"u_horizon_color": new UniformColor(context, locations.u_horizon_color),
+	"u_horizon_fog_blend": new Uniform1f(context, locations.u_horizon_fog_blend)
+});
+/**
+* Uniform values for the fog pass over terrain tiles.
+* @param eleDelta - terrain skirt drop in meters
+* @param fogMatrix - projects tile coordinates to the fog's depth
+* @param sky - evaluated sky properties for the frame
+* @param opacity - pitch-faded fog opacity, see {@link calculateFogBlendOpacity}
+*/
+const fogUniformValues = (eleDelta, fogMatrix, sky, opacity) => ({
+	"u_ele_delta": eleDelta,
+	"u_fog_matrix": fogMatrix,
+	"u_fog_color": sky["fog-color"],
+	"u_fog_ground_blend": sky["fog-ground-blend"],
+	"u_fog_ground_blend_opacity": opacity,
+	"u_horizon_color": sky["horizon-color"],
+	"u_horizon_fog_blend": sky["horizon-fog-blend"]
+});
 // src/webgl/program/program_uniforms.ts
 const emptyUniforms = (_, __) => ({});
 const programUniforms = {
@@ -50756,7 +51000,8 @@ const programUniforms = {
 	terrainDepth: terrainDepthUniforms,
 	terrainHeight: terrainHeightUniforms,
 	atmosphere: atmosphereUniforms,
-	sky: skyUniforms
+	sky: skyUniforms,
+	fog: fogUniforms
 };
 // src/webgl/program_cache.ts
 /**
@@ -51823,25 +52068,46 @@ function drawLine(painter, tileManager, layer, coords, frameRenderContext) {
 /**
 * How a line is drawn now. An elevated one is drawn underground with no depth test, so the terrain over it does not hide
 * it but what stands on the ground still may, and over the ground tested against the depth of everything 3D. One
-* that is never occluded is drawn whole, untested, last.
+* that is never occluded is drawn whole, untested, last. The painter asks for the `occluded` pass on its own.
 */
 function linePasses(layer, frameRenderContext) {
+	if (frameRenderContext.elevatedPass === "occluded") return ["occluded"];
 	if (!layer.isElevated() || !frameRenderContext.terrain) return ["flat"];
 	if (layer.paint.get("line-depth-occlusion-factor") === 0) return frameRenderContext.elevatedPass === "underground" ? [] : ["unoccluded"];
 	return frameRenderContext.elevatedPass ? [frameRenderContext.elevatedPass] : ["underground", "overground"];
 }
+/**
+* Flat lines test against the depth of their sublayer, 3D ones against the 3D depth range. The `occluded` pass draws
+* only where something nearer is already in the depth buffer: a flat line is put at the far end of the 3D range, so
+* only 3D features pass, never the 2D layers over it.
+*/
+function lineDepthMode(pass, terrain, frameRenderContext) {
+	const gl = frameRenderContext.context.gl;
+	const range3D = frameRenderContext.depthRangeFor3D;
+	switch (pass) {
+		case "flat": return frameRenderContext.getDepthModeForSublayer(0, DepthMode.ReadOnly);
+		case "overground": return new DepthMode(gl.LEQUAL, DepthMode.ReadOnly, range3D);
+		case "occluded": return new DepthMode(gl.GREATER, DepthMode.ReadOnly, terrain ? range3D : [range3D[1], range3D[1]]);
+		default: return DepthMode.disabled;
+	}
+}
 function drawLineTiles(painter, tileManager, layer, coords, frameRenderContext, pass) {
-	const elevated = pass !== "flat";
-	const depthMode = pass === "flat" ? frameRenderContext.getDepthModeForSublayer(0, DepthMode.ReadOnly) : pass === "overground" ? new DepthMode(frameRenderContext.context.gl.LEQUAL, DepthMode.ReadOnly, frameRenderContext.depthRangeFor3D) : DepthMode.disabled;
+	const terrain = !!frameRenderContext.terrain;
+	const elevated = pass === "occluded" ? terrain : pass !== "flat";
+	const ground = pass === "occluded" && terrain && !layer.isElevated();
+	const depthMode = lineDepthMode(pass, terrain, frameRenderContext);
 	const defines = [
 		...horizonFadeDefines(layer),
 		...tileFadeDefines(layer),
 		...!elevated ? [] : [
 			"#define LINE_ELEVATION",
-			...layer.paint.get("line-pitch-alignment") === "viewport" ? ["#define LINE_VIEWPORT"] : [],
-			...pass === "underground" ? ["#define LINE_UNDERGROUND"] : pass === "overground" ? ["#define LINE_OVERGROUND"] : []
-		]
+			...ground ? ["#define LINE_GROUND"] : [],
+			...!ground && layer.paint.get("line-pitch-alignment") === "viewport" ? ["#define LINE_VIEWPORT"] : [],
+			...pass === "underground" ? ["#define LINE_UNDERGROUND"] : pass === "overground" || pass === "occluded" && !ground ? ["#define LINE_OVERGROUND"] : []
+		],
+		...pass === "occluded" ? ["#define LINE_OCCLUDED"] : []
 	];
+	const occlusionOpacity = pass === "occluded" ? layer.occlusionOpacity() : 1;
 	const colorMode = frameRenderContext.colorModeForRenderPass();
 	const dasharrayProperty = layer.paint.get("line-dasharray");
 	const dasharray = dasharrayProperty.constantOr(1);
@@ -51866,7 +52132,7 @@ function drawLineTiles(painter, tileManager, layer, coords, frameRenderContext, 
 		if (image && !tile.patternsLoaded()) continue;
 		const bucket = tile.getBucket(layer);
 		if (!bucket) continue;
-		if (elevated && !bucket.layoutVertexBuffer2) continue;
+		if (elevated && !ground && !bucket.layoutVertexBuffer2) continue;
 		const programConfiguration = bucket.programConfigurations.get(layer.id);
 		const prevProgram = context.program.get();
 		const program = frameRenderContext.useProgram(programId, programConfiguration, false, defines);
@@ -51902,6 +52168,10 @@ function drawLineTiles(painter, tileManager, layer, coords, frameRenderContext, 
 			uniformValues = lineGradientUniformValues(projectedCamera, tile, layer, pixelRatio, bucket.lineClipsArray.length);
 			bindGradientTextures(tileManager, context, gl, layer, bucket, coord, frameRenderContext);
 		} else uniformValues = lineUniformValues(projectedCamera, tile, layer, pixelRatio);
+		uniformValues = {
+			...uniformValues,
+			"u_occlusion_opacity": occlusionOpacity
+		};
 		const stencil = elevated ? StencilMode.disabled : frameRenderContext.stencilModeForClipping(coord);
 		program.draw(context, gl.TRIANGLES, depthMode, stencil, colorMode, CullFaceMode.disabled, uniformValues, terrainData, projectionData, layer.id, bucket.layoutVertexBuffer, bucket.indexBuffer, bucket.segments, layer.paint, frameRenderContext.projectedCamera.zoom, programConfiguration, bucket.layoutVertexBuffer2, bucket.offsetDistanceBuffer);
 		firstTile = false;
@@ -52588,9 +52858,8 @@ function drawTerrain(painter, terrain, tiles, frameRenderContext) {
 		context.activeTexture.set(gl.TEXTURE0);
 		texture.bind(gl.LINEAR, gl.CLAMP_TO_EDGE, gl.LINEAR_MIPMAP_LINEAR);
 		const eleDelta = terrain.getSkirtLength(projectedCamera.zoom);
-		const fogMatrix = getCameraMath(projectedCamera).calculateFogMatrix(projectedCamera, tile.tileID.toUnwrapped());
 		const relief = terrainRelief(frameRenderContext.data.light, projectedCamera.bearingInRadians, terrain.shading, tile.tileID.canonical);
-		const terrainValues = terrainUniformValues(eleDelta, fogMatrix, frameRenderContext.data.sky, projectedCamera.pitch, isRenderingGlobe, relief);
+		const terrainValues = terrainUniformValues(eleDelta, frameRenderContext.data.sky, relief);
 		const uniformValues = shading ? {
 			...terrainValues,
 			...shade,
@@ -52762,6 +53031,344 @@ function drawAtmosphere(mesh, frameRenderContext) {
 	const uniformValues = atmosphereUniformValues(sunPos, atmosphereBlend, globePosition, globeRadius, projectedCamera.inverseProjectionMatrix);
 	program.draw(context, gl.TRIANGLES, depthMode, StencilMode.disabled, ColorMode.alphaBlended, CullFaceMode.disabled, uniformValues, null, null, "atmosphere", mesh.vertexBuffer, mesh.indexBuffer, mesh.segments);
 }
+// src/webgl/rtt_fingerprint.ts
+/**
+* What a render-to-texture tile's textures differ in from the state this frame would render them from,
+* least to most severe: `zoom` (the same layers and source tiles, evaluated at another zoom), `sourceTiles`
+* (other source tiles under the terrain tile), `visibleLayers` (a layer entered or left its zoom range) and
+* `revision` (the source data changed, or the textures were rendered without this source).
+*
+* @internal
+*/
+const RTT_DIFFERENCES = [
+	"none",
+	"zoom",
+	"sourceTiles",
+	"visibleLayers",
+	"revision"
+];
+/**
+* Immutable value describing the state a render-to-texture tile's textures were rendered from: the source
+* tiles drawn into them, the source data revision, the map zoom (zoom-dependent style properties are
+* evaluated then) and the ids of the layers visible at that zoom.
+*
+* @internal
+*/
+var RTTFingerprint = class {
+	/** `fade` changes every frame while a source tile under it fades in, and is 0 once none does; see `TileFades.stamp`. */
+	constructor(coords, revision, zoom, visibleLayerIds, fade = 0) {
+		this._tileKeys = coords.map((c) => c.key).sort().join();
+		this._revision = revision;
+		this._zoom = zoom;
+		this._visibleLayerIds = visibleLayerIds;
+		this._fade = fade;
+	}
+	/**
+	* The most severe difference between this fingerprint and the one the textures were rendered from,
+	* `none` when they match. A missing fingerprint counts as a revision difference.
+	*/
+	difference(other) {
+		if (this._revision !== other?._revision || this._fade !== other._fade) return "revision";
+		if (this._visibleLayerIds !== other._visibleLayerIds) return "visibleLayers";
+		if (this._tileKeys !== other._tileKeys) return "sourceTiles";
+		return this._zoom === other._zoom ? "none" : "zoom";
+	}
+};
+// src/webgl/render_to_texture.ts
+/**
+* lookup table which layers should rendered to texture
+*/
+const LAYERS_TO_TEXTURES = {
+	background: true,
+	fill: true,
+	line: true,
+	raster: true,
+	hillshade: true,
+	"color-relief": true
+};
+/**
+* Returns the key under which a tile keeps the fingerprint of the layer, which is the layer's source, or its id for a custom layer.
+*/
+function rttFingerprintKey(layer) {
+	return isCustomStyleLayer(layer) ? `custom-layer:${layer.id}` : layer.source;
+}
+/**
+* Whether the layer is drawn into the terrain tiles' textures rather than onto the map: the layer types above, and
+* custom layers that implement `renderToTerrainTile`. A line raised by an elevation profile is drawn in 3D instead.
+*/
+function isRenderedToTexture(layer) {
+	if (isCustomStyleLayer(layer)) return layer.implementation.renderToTerrainTile !== void 0;
+	return LAYERS_TO_TEXTURES[layer.type] === true && !layer.isElevated?.();
+}
+/**
+* Returns the ids of the layers in each render stack, a run of layers rendered to texture that ends at a layer
+* that is not.
+*/
+function getRenderStacks(style, layerIds) {
+	const stacks = [];
+	let prevRenderedToTexture = false;
+	for (const layerId of layerIds) {
+		const renderedToTexture = isRenderedToTexture(style._layers[layerId]);
+		if (renderedToTexture && !prevRenderedToTexture) stacks.push([]);
+		if (renderedToTexture) stacks[stacks.length - 1].push(layerId);
+		prevRenderedToTexture = renderedToTexture;
+	}
+	return stacks;
+}
+/**
+* @internal
+* Renders RTT-eligible layers into per-tile cached textures, then drapes
+* them onto the terrain mesh. Slots live on each Tile so their lifetime
+* tracks the tile itself; the underlying FBO+texture handles are recycled
+* via the painter's RTT pool.
+*/
+var RenderToTexture = class {
+	constructor(painter, terrain, drapeBeneath = false) {
+		this._drapedLayerIds = null;
+		this.needsFollowUpFrame = false;
+		this.painter = painter;
+		this.terrain = terrain;
+		this.drapeBeneath = drapeBeneath;
+		this.rttSize = terrain.tileManager.tileSize * terrain.qualityFactor;
+	}
+	getTexture(tile) {
+		return tile.getRTT(this._stacks.length - 1).texture;
+	}
+	/**
+	* Collects the frame's tiles, layers and source fingerprints and releases the textures that need
+	* re-rendering. Textures that differ only by zoom are kept while the zoom is changing or the map is moving
+	* and re-rendered one tile per frame once it has stopped, nearest to the camera first; textures with other
+	* source tiles under them are re-rendered one per frame too, `needsFollowUpFrame` bringing in the rest.
+	* Textures whose visible layer set changed (a layer entered or left its zoom range) are kept while the zoom
+	* is changing and then all re-rendered in the same frame, since a tile-by-tile change would show; a source
+	* data change re-renders immediately.
+	*/
+	prepareForRender(style, zoom, isMoving) {
+		const zoomChanged = zoom !== this._lastPrepareZoom;
+		this._lastPrepareZoom = zoom;
+		this._stacks = [];
+		this._prevRenderedToTexture = false;
+		this._rttTiles = [];
+		this._renderableTiles = this.terrain.tileManager.getRenderableTiles();
+		this._renderableLayerIds = style._order.filter((id) => !style._layers[id].muted && !style._layers[id].isHidden(zoom));
+		this._drapedLayerIds = this.drapeBeneath ? this._renderableLayerIds.filter((id) => isRenderedToTexture(style._layers[id])) : null;
+		const stacks = this._drapedLayerIds ? [this._drapedLayerIds] : getRenderStacks(style, this._renderableLayerIds);
+		const visibleLayerIds = (this._drapedLayerIds ?? this._renderableLayerIds).join();
+		const rttSourceIds = /* @__PURE__ */ new Set();
+		for (const layerId of this._renderableLayerIds) {
+			const layer = style._layers[layerId];
+			const source = layer.source;
+			if (source && !isCustomStyleLayer(layer) && isRenderedToTexture(layer)) rttSourceIds.add(source);
+		}
+		this._coordsAscending = {};
+		this._rttFingerprints = {};
+		for (const sourceId of rttSourceIds) {
+			const tileManager = style.tileManagers[sourceId];
+			if (!tileManager) continue;
+			this._coordsAscending[sourceId] = {};
+			const coordsAscending = this._coordsAscending[sourceId];
+			const source = tileManager.getSource();
+			const terrainTileRanges = source instanceof ImageSource ? source.terrainTileRanges : null;
+			for (const tileID of tileManager.getVisibleCoordinates()) {
+				const keys = this.terrain.tileManager.getTerrainCoords(tileID, terrainTileRanges);
+				for (const key in keys) {
+					coordsAscending[key] ||= [];
+					coordsAscending[key].push(keys[key]);
+				}
+			}
+			this._rttFingerprints[sourceId] = {};
+			const fingerprints = this._rttFingerprints[sourceId];
+			const revision = tileManager.getState().revision;
+			for (const key in coordsAscending) fingerprints[key] = new RTTFingerprint(coordsAscending[key], revision, zoom, visibleLayerIds, this.painter.tileFades.stamp(sourceId, coordsAscending[key].map((c) => c.key)));
+		}
+		for (const layerId of this._renderableLayerIds) {
+			const layer = style._layers[layerId];
+			if (!isCustomStyleLayer(layer) || !isRenderedToTexture(layer)) continue;
+			const revision = layer.implementation.terrainTileRevision ?? 0;
+			const fingerprints = {};
+			for (const tile of this._renderableTiles) fingerprints[tile.tileID.key] = new RTTFingerprint([tile.tileID], revision, zoom, visibleLayerIds);
+			this._rttFingerprints[rttFingerprintKey(layer)] = fingerprints;
+		}
+		this.needsFollowUpFrame = false;
+		const moving = zoomChanged || isMoving;
+		let staleTileReleased = false;
+		for (const tile of this._renderableTiles) {
+			const difference = this._textureDifference(tile);
+			if (difference === "none") continue;
+			if (difference === "zoom" && moving || difference === "visibleLayers" && zoomChanged) this.needsFollowUpFrame = true;
+			else if (difference === "zoom" || difference === "sourceTiles") {
+				if (staleTileReleased) this.needsFollowUpFrame = true;
+				else this._releaseChangedTextures(tile, style, stacks);
+				staleTileReleased = true;
+			} else this._releaseChangedTextures(tile, style, stacks);
+		}
+	}
+	/**
+	* Releases the tile's textures of the stacks whose layers changed, or all of its textures when every stack
+	* changed, which also drops the textures of stacks that the layers no longer form.
+	*/
+	_releaseChangedTextures(tile, style, stacks) {
+		const changedStacks = stacks.map((layerIds) => this._hasStackChanged(tile, style, layerIds));
+		if (!changedStacks.includes(false)) {
+			tile.releaseRTT(this.painter);
+			return;
+		}
+		for (const [stack, changed] of changedStacks.entries()) if (changed) tile.releaseRTTStack(this.painter, stack);
+	}
+	/**
+	* Whether the tile's texture of the stack differs from what this frame would render into it. A stack whose
+	* layers have no fingerprint, background layers only, counts as changed.
+	*/
+	_hasStackChanged(tile, style, layerIds) {
+		let fingerprinted = false;
+		for (const layerId of layerIds) {
+			const fingerprintKey = rttFingerprintKey(style._layers[layerId]);
+			const frameFingerprint = this._rttFingerprints[fingerprintKey]?.[tile.tileID.key];
+			const tileFingerprint = tile.rttFingerprint[fingerprintKey];
+			if (!frameFingerprint && !tileFingerprint) continue;
+			if (frameFingerprint?.difference(tileFingerprint) !== "none") return true;
+			fingerprinted = true;
+		}
+		return !fingerprinted;
+	}
+	/**
+	* The most severe difference, over the sources rendered to texture, between the tile's cached textures
+	* and what this frame would render into them.
+	*/
+	_textureDifference(tile) {
+		let worst = "none";
+		for (const source in this._rttFingerprints) {
+			const frameFingerprint = this._rttFingerprints[source][tile.tileID.key];
+			if (!frameFingerprint) continue;
+			const difference = frameFingerprint.difference(tile.rttFingerprint[source]);
+			if (RTT_DIFFERENCES.indexOf(difference) > RTT_DIFFERENCES.indexOf(worst)) worst = difference;
+		}
+		return worst;
+	}
+	/**
+	* due that switching textures is relatively slow, the render
+	* layer-by-layer context is not practicable. To bypass this problem
+	* this lines of code stack all layers and later render all at once.
+	* Because of the stylesheet possibility to mixing render-to-texture layers
+	* and 'live'-layers (f.e. symbols) it is necessary to create more stacks. For example
+	* a symbol-layer is in between of fill-layers.
+	* @param layer - the layer to render
+	* @param style - the style the stacked layers and their tile managers come from
+	* @param frameRenderContext - shared state for the current render
+	* @returns if true layer is rendered to texture, otherwise false
+	*/
+	renderLayer(layer, style, frameRenderContext) {
+		if (layer.muted || layer.isHidden(frameRenderContext.projectedCamera.zoom)) return false;
+		const renderedToTexture = isRenderedToTexture(layer);
+		if (this._drapedLayerIds) {
+			if (!this._stacks.length && this._drapedLayerIds.length) {
+				this._stacks.push(this._drapedLayerIds);
+				this._renderStack(style, frameRenderContext);
+			}
+			return renderedToTexture;
+		}
+		const isLastLayer = this._renderableLayerIds[this._renderableLayerIds.length - 1] === layer.id;
+		if (renderedToTexture) {
+			if (!this._prevRenderedToTexture) this._stacks.push([]);
+			this._prevRenderedToTexture = true;
+			this._stacks[this._stacks.length - 1].push(layer.id);
+			if (!isLastLayer) return true;
+		}
+		if (this._prevRenderedToTexture || renderedToTexture && isLastLayer) {
+			this._prevRenderedToTexture = renderedToTexture;
+			this._renderStack(style, frameRenderContext);
+			return renderedToTexture;
+		}
+		return false;
+	}
+	/** Render the last stack into each terrain tile's texture where it is not cached, then drape them. */
+	_renderStack(style, frameRenderContext) {
+		const painter = this.painter;
+		const stack = this._stacks.length - 1, layers = this._stacks[stack] || [];
+		frameRenderContext.isRenderingToTexture = true;
+		setFrameUniformWorldSize(painter.context.frameUniformBuffer, this.rttSize, this.rttSize);
+		const programsPending = painter.context.programsPending;
+		const incomplete = [];
+		for (const tile of this._renderableTiles) {
+			this._rttTiles.push(tile);
+			if (tile.getRTT(stack)) continue;
+			const obj = tile.acquireRTT(painter, stack, this.rttSize);
+			painter.bindRTT(obj);
+			painter.context.clear({
+				color: Color.transparent,
+				stencil: 0
+			});
+			frameRenderContext.invalidateTileClippingMasks();
+			painter.context.programsPending = false;
+			for (const layerId of layers) {
+				const layer = style._layers[layerId];
+				const coords = layer.source ? this._coordsAscending[layer.source][tile.tileID.key] : [tile.tileID];
+				painter.context.viewport.set([
+					0,
+					0,
+					this.rttSize,
+					this.rttSize
+				]);
+				frameRenderContext.renderTileClippingMasks(layer, coords);
+				painter.renderLayer(painter, style.tileManagers[layer.source], layer, coords, frameRenderContext);
+				const fingerprintKey = rttFingerprintKey(layer);
+				if (fingerprintKey) tile.rttFingerprint[fingerprintKey] = this._rttFingerprints[fingerprintKey][tile.tileID.key];
+			}
+			obj.texture.generateMipmap();
+			if (painter.context.programsPending) incomplete.push(tile);
+		}
+		painter.context.programsPending = programsPending || incomplete.length > 0;
+		frameRenderContext.isRenderingToTexture = false;
+		frameRenderContext.invalidateTileClippingMasks();
+		setFrameUniformWorldSize(painter.context.frameUniformBuffer, painter.context.gl.drawingBufferWidth, painter.context.gl.drawingBufferHeight);
+		drawTerrain(this.painter, this.terrain, this._rttTiles, frameRenderContext);
+		this._rttTiles = [];
+		for (const tile of incomplete) tile.releaseRTTStack(painter, stack);
+	}
+};
+// src/webgl/draw/draw_fog.ts
+/**
+* How much of the fog {@link drawFog} draws over the terrain. It is 0 without terrain, on the globe, when the sky
+* has no fog, or when the pitch keeps the horizon out of view.
+*/
+function getTerrainFogOpacity(frameRenderContext) {
+	const { sky, isRenderingGlobe } = frameRenderContext.data;
+	if (!frameRenderContext.terrain || isRenderingGlobe || !sky || sky["fog-ground-blend"] >= 1) return 0;
+	return calculateFogBlendOpacity(frameRenderContext.projectedCamera.pitch);
+}
+/**
+* Returns the index in `layerIds` of the last visible draped layer at `zoom`, or -1 when none is draped.
+*/
+function getLastDrapedLayerIndex(layerIds, layers, zoom) {
+	for (let i = layerIds.length - 1; i >= 0; i--) {
+		const layer = layers[layerIds[i]];
+		if (isRenderedToTexture(layer) && !layer.isHidden(zoom)) return i;
+	}
+	return -1;
+}
+/**
+* Draws the fog over the terrain meshes once, reading the depth buffer written by the terrain drapes and using a
+* stencil pass so overlapping tile edges are fogged only once.
+*/
+function drawFog(terrain, opacity, frameRenderContext) {
+	const { sky } = frameRenderContext.data;
+	const context = frameRenderContext.context;
+	const gl = context.gl;
+	const projectedCamera = frameRenderContext.projectedCamera;
+	const program = frameRenderContext.useProgram("fog");
+	const depthMode = new DepthMode(gl.LEQUAL, DepthMode.ReadOnly, frameRenderContext.depthRangeFor3D);
+	const stencilMode = frameRenderContext.stencilModeFor3D();
+	const eleDelta = terrain.getSkirtLength(projectedCamera.zoom);
+	const cameraMath = getCameraMath(projectedCamera);
+	for (const tile of terrain.tileManager.getRenderableTiles()) {
+		const mesh = terrain.getTerrainMesh(tile.tileID, false);
+		const terrainData = terrain.getTerrainData(tile.tileID);
+		const fogMatrix = cameraMath.calculateFogMatrix(projectedCamera, tile.tileID.toUnwrapped());
+		const uniformValues = fogUniformValues(eleDelta, fogMatrix, sky, opacity);
+		const projectionData = frameRenderContext.getProjectionDataForTile(tile.tileID, { applyTerrainMatrix: false });
+		program.draw(context, gl.TRIANGLES, depthMode, stencilMode, ColorMode.alphaBlended, CullFaceMode.backCCW, uniformValues, terrainData, projectionData, "fog", mesh.vertexBuffer, mesh.indexBuffer, mesh.segments);
+	}
+}
 // src/webgl/draw/index.ts
 const webglDrawFunctions = {
 	symbol: drawSymbols,
@@ -52776,6 +53383,7 @@ const webglDrawFunctions = {
 	background: drawBackground,
 	sky: drawSky,
 	atmosphere: drawAtmosphere,
+	fog: drawFog,
 	custom: drawCustom,
 	debug: drawDebug,
 	debugPadding: drawDebugPadding,
@@ -53250,14 +53858,37 @@ var Painter = class Painter {
 			}
 		}
 		frameRenderContext.currentPass = "translucent";
+		const fogOpacity = getTerrainFogOpacity(frameRenderContext);
+		const fogLayerIndex = fogOpacity > 0 ? getLastDrapedLayerIndex(layerIds, style._layers, projectedCamera.zoom) : -1;
+		let fogDrawn = false;
 		let globeDepthRendered = false;
-		const last3D = frameRenderContext.terrain ? layerIds.findLastIndex((id) => !style._layers[id].isHidden(projectedCamera.zoom) && style._layers[id].is3D()) : -1;
+		const lastVisible3D = layerIds.findLastIndex((id) => !style._layers[id].isHidden(projectedCamera.zoom) && style._layers[id].is3D());
+		const last3D = frameRenderContext.terrain ? lastVisible3D : -1;
 		const deferred = [];
+		const occluded = [];
+		const drawOccluded = (before) => {
+			const current = frameRenderContext.currentLayer;
+			frameRenderContext.elevatedPass = "occluded";
+			while (occluded.length && Math.max(occluded[0], lastVisible3D) < before) {
+				frameRenderContext.currentLayer = occluded.shift();
+				const line = style._layers[layerIds[frameRenderContext.currentLayer]];
+				if (!frameRenderContext.terrain) frameRenderContext.renderTileClippingMasks(line, coordsAscending[line.source]);
+				this.renderLayer(this, tileManagers[line.source], line, coordsDescending[line.source], frameRenderContext);
+			}
+			frameRenderContext.elevatedPass = void 0;
+			frameRenderContext.currentLayer = current;
+		};
 		for (frameRenderContext.currentLayer = 0; frameRenderContext.currentLayer < layerIds.length; frameRenderContext.currentLayer++) {
 			const layer = style._layers[layerIds[frameRenderContext.currentLayer]];
 			if (layer.isHidden(projectedCamera.zoom)) continue;
 			const tileManager = tileManagers[layer.source];
+			if (!data.isRenderingGlobe && isLineStyleLayer(layer) && layer.occlusionOpacity() > 0) occluded.push(frameRenderContext.currentLayer);
 			if (this.renderToTexture?.renderLayer(layer, style, frameRenderContext)) continue;
+			if (fogLayerIndex >= 0 && !fogDrawn && frameRenderContext.currentLayer > fogLayerIndex) {
+				this.drawFunctions.fog(frameRenderContext.terrain, fogOpacity, frameRenderContext);
+				fogDrawn = true;
+			}
+			drawOccluded(frameRenderContext.currentLayer);
 			if (frameRenderContext.currentLayer < last3D && isLineStyleLayer(layer) && layer.isElevated()) {
 				frameRenderContext.elevatedPass = "underground";
 				this.renderLayer(this, tileManager, layer, coordsDescending[layer.source], frameRenderContext);
@@ -53284,6 +53915,8 @@ var Painter = class Painter {
 				frameRenderContext.currentLayer = current;
 			}
 		}
+		if (fogLayerIndex >= 0 && !fogDrawn) this.drawFunctions.fog(frameRenderContext.terrain, fogOpacity, frameRenderContext);
+		drawOccluded(1e400);
 		if (data.isRenderingGlobe) this.drawFunctions.atmosphere(this.skyMesh, frameRenderContext);
 		if (data.showTileBoundaries) {
 			const selectedSource = selectDebugSource(style, projectedCamera.zoom);
@@ -57070,7 +57703,7 @@ function easeOut(t) {
 }
 // src/ui/handler/scroll_zoom.ts
 const wheelZoomDelta = 4.000244140625;
-const defaultZoomRate$1 = 1 / 100;
+const defaultZoomRate$1 = .01;
 const wheelZoomRate = 1 / 450;
 const maxScalePerFrame = 2;
 const wheelEventTimeDiffAdjustment = 5;
@@ -58249,9 +58882,14 @@ const createStoreImpl = (createState) => {
 };
 const createStore = ((createState) => createState ? createStoreImpl(createState) : createStoreImpl);
 // src/ui/map_state.ts
-/** @internal Creates the store of a new map, its camera at rest with no size yet. */
+/** @internal Creates the store of a new map, its camera at rest with no size yet and no DEM tile loaded. */
 function createMapStore() {
-	return createStore()(() => ({ camera: createCameraState(createCameraViewState()) }));
+	return createStore()(() => ({
+		camera: createCameraState(createCameraViewState()),
+		style: createStyleState(),
+		terrain: { demRevision: 0 },
+		styleLostWithContext: false
+	}));
 }
 /**
 * @internal
@@ -58364,6 +59002,7 @@ var Camera = class extends Evented {
 		this._store = options.store;
 		this._store.setState({ camera: createCameraState(view) });
 		subscribeToSlice(this._store, (state) => state.camera, this._onStateChange);
+		subscribeToSlice(this._store, (state) => state.terrain.demRevision, () => this._applyTerrainChange());
 		this._bearingSnap = options.bearingSnap;
 		this._zoomSnap = options.zoomSnap;
 		this.terrain = options.terrain;
@@ -58426,7 +59065,7 @@ var Camera = class extends Evented {
 	/**
 	* @internal
 	* Hands the camera the map's terrain, or null when the map has none, and brings the center elevation up to date
-	* with it, see {@link Camera.applyTerrainChange}. A hold puts the center back at the 0 a new terrain gives it where
+	* with it, see {@link Camera._applyTerrainChange}. A hold puts the center back at the 0 a new terrain gives it where
 	* that terrain has no DEM data under the center yet, and waits for it.
 	*/
 	setTerrain(terrain) {
@@ -58441,7 +59080,7 @@ var Camera = class extends Evented {
 				dem: "awaiting"
 			})));
 		});
-		this.applyTerrainChange();
+		this._applyTerrainChange();
 	}
 	/**
 	* @internal
@@ -58474,7 +59113,7 @@ var Camera = class extends Evented {
 	}
 	/**
 	* @internal
-	* Sets how far a globe is between its projections for the frame, see {@link CameraState.projectionTransition}.
+	* Sets how far a globe is between its projections, see {@link CameraState.projectionTransition}.
 	* @param transition - how far the style's projection is between mercator, at 0, and globe, at 1
 	*/
 	setProjectionTransition(transition) {
@@ -58916,6 +59555,8 @@ var Camera = class extends Evented {
 	* @internal
 	* Ends a hold on the center elevation and puts the center back onto the terrain, see
 	* {@link Camera.putCenterBackOnTerrain}, or onto sea level without terrain, with the center clamped to the ground.
+	* The camera then keeps the raise it is drawn with, see {@link Camera._raiseCameraByPitchAndZoom}, so a movement
+	* that goes on from it, such as a gesture's inertia, starts from the camera as drawn.
 	*/
 	releaseElevation() {
 		const hold = this._state.centerElevation;
@@ -58924,7 +59565,7 @@ var Camera = class extends Evented {
 			let view = this.getStateForUpdate();
 			this._dispatch(setCenterElevationRule({ rule: "ground" }));
 			if (this.getCenterClampedToGround()) view = this.terrain ? this.putCenterBackOnTerrain(view, this.terrain, hold.dem === "taken") : setElevation(view, this.context, 0);
-			this.applyUpdatedState(view);
+			this.applyUpdatedState(this._raiseCameraByPitchAndZoom(view));
 		});
 	}
 	/**
@@ -58943,12 +59584,11 @@ var Camera = class extends Evented {
 		return this._raiseCameraByPitchAndZoom(setElevation(view, this.context, elevation));
 	}
 	/**
-	* @internal
 	* Applies a change of the terrain under the center (terrain set or removed, a DEM tile landed): the camera's center
 	* elevation follows the terrain by its rule, see {@link Camera._followTerrainByRule}, and the rendered camera is
 	* derived again. Without terrain the center is drawn at sea level, see {@link Camera._drawnElevation}.
 	*/
-	applyTerrainChange() {
+	_applyTerrainChange() {
 		this._batch(() => {
 			this._dispatch(terrainChanged());
 			this._followTerrainByRule();
@@ -59072,14 +59712,13 @@ var Camera = class extends Evented {
 	* Where the camera is inside the terrain, re-solves pitch and zoom so the camera sits above it at the same ground
 	* position, still looking at the same center at the same elevation; over mercator terrain high enough that its near
 	* clipping plane clears the terrain too. Without terrain the camera is kept above sea level, which only needs
-	* checking where the center elevation is negative or the pitch passes 90 degrees. On a globe the camera is left
-	* where it is.
+	* checking where the center elevation is negative or the pitch passes 90 degrees.
 	* @param view - the camera to check
 	* @returns `state` while the camera is clear, else the corrected camera
 	*/
 	_raiseCameraByPitchAndZoom(view) {
 		const projectedCamera = this._projectState(view);
-		if (!this.terrain && view.elevation >= 0 && projectedCamera.pitch <= 90 || getCameraMath(projectedCamera).getClippingPlane(projectedCamera)) return view;
+		if (!this.terrain && view.elevation >= 0 && projectedCamera.pitch <= 90) return view;
 		const cameraLngLat = getCameraMath(projectedCamera).getCameraLngLat(projectedCamera, this.context.worldCoordinateHelper);
 		let height = this._heightAboveCamera(projectedCamera);
 		if (height <= 0) return view;
@@ -59787,10 +60426,11 @@ const pos3dAttributes = createLayout([{
 * - finds the corresponding raster-dem tile for OverscaledTileID
 */
 var TerrainTileManager = class extends Evented {
-	constructor(tileManager) {
+	constructor(tileManager, store) {
 		super();
 		this._lastTilesetChange = now();
 		this.tileManager = tileManager;
+		this._store = store;
 		this._tiles = {};
 		this._renderableTilesKeys = [];
 		this._sourceTileCache = {};
@@ -59859,6 +60499,14 @@ var TerrainTileManager = class extends Evented {
 	*/
 	releaseAllRTT() {
 		for (const key in this._tiles) this._tiles[key].releaseRTT(this.tileManager.map.painter);
+	}
+	/**
+	* Raises the terrain's DEM revision in the map's store when a DEM tile of its source has loaded, see
+	* {@link TerrainState.demRevision}, so that what reads the terrain's elevations, such as the camera, follows the new
+	* data. The map calls it after {@link Terrain.resetElevationCache}, so the elevations are read afresh.
+	*/
+	onDEMTileLoaded() {
+		this._store.setState((state) => ({ terrain: { demRevision: state.terrain.demRevision + 1 } }));
 	}
 	/**
 	* get a list of tiles, which are loaded and should be rendered in the current scene
@@ -60090,13 +60738,14 @@ var TerrainTileManager = class extends Evented {
 */
 var Terrain = class {
 	/**
+	* @param store - the map's store, in which the terrain's tile manager keeps the terrain's state
 	* @param getWorldCoordinateHelper - reads the lng/lat to world mapping of the map's projection, mercator's by default
 	*/
-	constructor(painter, tileManager, options, terrainSkirtLength = "auto", getWorldCoordinateHelper = () => mercatorWorldCoordinateHelper$1) {
+	constructor(painter, tileManager, options, store, terrainSkirtLength = "auto", getWorldCoordinateHelper = () => mercatorWorldCoordinateHelper$1) {
 		this._meshCache = {};
 		this.painter = painter;
 		this._getWorldCoordinateHelper = getWorldCoordinateHelper;
-		this.tileManager = new TerrainTileManager(tileManager);
+		this.tileManager = new TerrainTileManager(tileManager, store);
 		this.options = options;
 		this.exaggeration = typeof options.exaggeration === "number" ? options.exaggeration : 1;
 		this.shading = typeof options.shading === "number" ? Math.min(Math.max(options.shading, 0), 4) : 0;
@@ -60522,301 +61171,6 @@ var Terrain = class {
 			indexArray.emplaceBack(offsetRight + y, offsetRight + y + 3, offsetRight + y + 1);
 			indexArray.emplaceBack(offsetRight + y, offsetRight + y + 2, offsetRight + y + 3);
 		}
-	}
-};
-// src/webgl/rtt_fingerprint.ts
-/**
-* What a render-to-texture tile's textures differ in from the state this frame would render them from,
-* least to most severe: `zoom` (the same layers and source tiles, evaluated at another zoom), `sourceTiles`
-* (other source tiles under the terrain tile), `visibleLayers` (a layer entered or left its zoom range) and
-* `revision` (the source data changed, or the textures were rendered without this source).
-*
-* @internal
-*/
-const RTT_DIFFERENCES = [
-	"none",
-	"zoom",
-	"sourceTiles",
-	"visibleLayers",
-	"revision"
-];
-/**
-* Immutable value describing the state a render-to-texture tile's textures were rendered from: the source
-* tiles drawn into them, the source data revision, the map zoom (zoom-dependent style properties are
-* evaluated then) and the ids of the layers visible at that zoom.
-*
-* @internal
-*/
-var RTTFingerprint = class {
-	/** `fade` changes every frame while a source tile under it fades in, and is 0 once none does; see `TileFades.stamp`. */
-	constructor(coords, revision, zoom, visibleLayerIds, fade = 0) {
-		this._tileKeys = coords.map((c) => c.key).sort().join();
-		this._revision = revision;
-		this._zoom = zoom;
-		this._visibleLayerIds = visibleLayerIds;
-		this._fade = fade;
-	}
-	/**
-	* The most severe difference between this fingerprint and the one the textures were rendered from,
-	* `none` when they match. A missing fingerprint counts as a revision difference.
-	*/
-	difference(other) {
-		if (this._revision !== other?._revision || this._fade !== other._fade) return "revision";
-		if (this._visibleLayerIds !== other._visibleLayerIds) return "visibleLayers";
-		if (this._tileKeys !== other._tileKeys) return "sourceTiles";
-		return this._zoom === other._zoom ? "none" : "zoom";
-	}
-};
-// src/webgl/render_to_texture.ts
-/**
-* lookup table which layers should rendered to texture
-*/
-const LAYERS_TO_TEXTURES = {
-	background: true,
-	fill: true,
-	line: true,
-	raster: true,
-	hillshade: true,
-	"color-relief": true
-};
-/**
-* Returns the key under which a tile keeps the fingerprint of the layer, which is the layer's source, or its id for a custom layer.
-*/
-function rttFingerprintKey(layer) {
-	return isCustomStyleLayer(layer) ? `custom-layer:${layer.id}` : layer.source;
-}
-/**
-* Whether the layer is drawn into the terrain tiles' textures rather than onto the map: the layer types above, and
-* custom layers that implement `renderToTerrainTile`. A line raised by an elevation profile is drawn in 3D instead.
-*/
-function isRenderedToTexture(layer) {
-	if (isCustomStyleLayer(layer)) return layer.implementation.renderToTerrainTile !== void 0;
-	return LAYERS_TO_TEXTURES[layer.type] === true && !layer.isElevated?.();
-}
-/**
-* Returns the ids of the layers in each render stack, a run of layers rendered to texture that ends at a layer
-* that is not.
-*/
-function getRenderStacks(style, layerIds) {
-	const stacks = [];
-	let prevRenderedToTexture = false;
-	for (const layerId of layerIds) {
-		const renderedToTexture = isRenderedToTexture(style._layers[layerId]);
-		if (renderedToTexture && !prevRenderedToTexture) stacks.push([]);
-		if (renderedToTexture) stacks[stacks.length - 1].push(layerId);
-		prevRenderedToTexture = renderedToTexture;
-	}
-	return stacks;
-}
-/**
-* @internal
-* Renders RTT-eligible layers into per-tile cached textures, then drapes
-* them onto the terrain mesh. Slots live on each Tile so their lifetime
-* tracks the tile itself; the underlying FBO+texture handles are recycled
-* via the painter's RTT pool.
-*/
-var RenderToTexture = class {
-	constructor(painter, terrain, drapeBeneath = false) {
-		this._drapedLayerIds = null;
-		this.needsFollowUpFrame = false;
-		this.painter = painter;
-		this.terrain = terrain;
-		this.drapeBeneath = drapeBeneath;
-		this.rttSize = terrain.tileManager.tileSize * terrain.qualityFactor;
-	}
-	getTexture(tile) {
-		return tile.getRTT(this._stacks.length - 1).texture;
-	}
-	/**
-	* Collects the frame's tiles, layers and source fingerprints and releases the textures that need
-	* re-rendering. Textures that differ only by zoom are kept while the zoom is changing or the map is moving
-	* and re-rendered one tile per frame once it has stopped, nearest to the camera first; textures with other
-	* source tiles under them are re-rendered one per frame too, `needsFollowUpFrame` bringing in the rest.
-	* Textures whose visible layer set changed (a layer entered or left its zoom range) are kept while the zoom
-	* is changing and then all re-rendered in the same frame, since a tile-by-tile change would show; a source
-	* data change re-renders immediately.
-	*/
-	prepareForRender(style, zoom, isMoving) {
-		const zoomChanged = zoom !== this._lastPrepareZoom;
-		this._lastPrepareZoom = zoom;
-		this._stacks = [];
-		this._prevRenderedToTexture = false;
-		this._rttTiles = [];
-		this._renderableTiles = this.terrain.tileManager.getRenderableTiles();
-		this._renderableLayerIds = style._order.filter((id) => !style._layers[id].muted && !style._layers[id].isHidden(zoom));
-		this._drapedLayerIds = this.drapeBeneath ? this._renderableLayerIds.filter((id) => isRenderedToTexture(style._layers[id])) : null;
-		const stacks = this._drapedLayerIds ? [this._drapedLayerIds] : getRenderStacks(style, this._renderableLayerIds);
-		const visibleLayerIds = (this._drapedLayerIds ?? this._renderableLayerIds).join();
-		const rttSourceIds = /* @__PURE__ */ new Set();
-		for (const layerId of this._renderableLayerIds) {
-			const layer = style._layers[layerId];
-			const source = layer.source;
-			if (source && !isCustomStyleLayer(layer) && isRenderedToTexture(layer)) rttSourceIds.add(source);
-		}
-		this._coordsAscending = {};
-		this._rttFingerprints = {};
-		for (const sourceId of rttSourceIds) {
-			const tileManager = style.tileManagers[sourceId];
-			if (!tileManager) continue;
-			this._coordsAscending[sourceId] = {};
-			const coordsAscending = this._coordsAscending[sourceId];
-			const source = tileManager.getSource();
-			const terrainTileRanges = source instanceof ImageSource ? source.terrainTileRanges : null;
-			for (const tileID of tileManager.getVisibleCoordinates()) {
-				const keys = this.terrain.tileManager.getTerrainCoords(tileID, terrainTileRanges);
-				for (const key in keys) {
-					coordsAscending[key] ||= [];
-					coordsAscending[key].push(keys[key]);
-				}
-			}
-			this._rttFingerprints[sourceId] = {};
-			const fingerprints = this._rttFingerprints[sourceId];
-			const revision = tileManager.getState().revision;
-			for (const key in coordsAscending) fingerprints[key] = new RTTFingerprint(coordsAscending[key], revision, zoom, visibleLayerIds, this.painter.tileFades.stamp(sourceId, coordsAscending[key].map((c) => c.key)));
-		}
-		for (const layerId of this._renderableLayerIds) {
-			const layer = style._layers[layerId];
-			if (!isCustomStyleLayer(layer) || !isRenderedToTexture(layer)) continue;
-			const revision = layer.implementation.terrainTileRevision ?? 0;
-			const fingerprints = {};
-			for (const tile of this._renderableTiles) fingerprints[tile.tileID.key] = new RTTFingerprint([tile.tileID], revision, zoom, visibleLayerIds);
-			this._rttFingerprints[rttFingerprintKey(layer)] = fingerprints;
-		}
-		this.needsFollowUpFrame = false;
-		const moving = zoomChanged || isMoving;
-		let staleTileReleased = false;
-		for (const tile of this._renderableTiles) {
-			const difference = this._textureDifference(tile);
-			if (difference === "none") continue;
-			if (difference === "zoom" && moving || difference === "visibleLayers" && zoomChanged) this.needsFollowUpFrame = true;
-			else if (difference === "zoom" || difference === "sourceTiles") {
-				if (staleTileReleased) this.needsFollowUpFrame = true;
-				else this._releaseChangedTextures(tile, style, stacks);
-				staleTileReleased = true;
-			} else this._releaseChangedTextures(tile, style, stacks);
-		}
-	}
-	/**
-	* Releases the tile's textures of the stacks whose layers changed, or all of its textures when every stack
-	* changed, which also drops the textures of stacks that the layers no longer form.
-	*/
-	_releaseChangedTextures(tile, style, stacks) {
-		const changedStacks = stacks.map((layerIds) => this._hasStackChanged(tile, style, layerIds));
-		if (!changedStacks.includes(false)) {
-			tile.releaseRTT(this.painter);
-			return;
-		}
-		for (const [stack, changed] of changedStacks.entries()) if (changed) tile.releaseRTTStack(this.painter, stack);
-	}
-	/**
-	* Whether the tile's texture of the stack differs from what this frame would render into it. A stack whose
-	* layers have no fingerprint, background layers only, counts as changed.
-	*/
-	_hasStackChanged(tile, style, layerIds) {
-		let fingerprinted = false;
-		for (const layerId of layerIds) {
-			const fingerprintKey = rttFingerprintKey(style._layers[layerId]);
-			const frameFingerprint = this._rttFingerprints[fingerprintKey]?.[tile.tileID.key];
-			const tileFingerprint = tile.rttFingerprint[fingerprintKey];
-			if (!frameFingerprint && !tileFingerprint) continue;
-			if (frameFingerprint?.difference(tileFingerprint) !== "none") return true;
-			fingerprinted = true;
-		}
-		return !fingerprinted;
-	}
-	/**
-	* The most severe difference, over the sources rendered to texture, between the tile's cached textures
-	* and what this frame would render into them.
-	*/
-	_textureDifference(tile) {
-		let worst = "none";
-		for (const source in this._rttFingerprints) {
-			const frameFingerprint = this._rttFingerprints[source][tile.tileID.key];
-			if (!frameFingerprint) continue;
-			const difference = frameFingerprint.difference(tile.rttFingerprint[source]);
-			if (RTT_DIFFERENCES.indexOf(difference) > RTT_DIFFERENCES.indexOf(worst)) worst = difference;
-		}
-		return worst;
-	}
-	/**
-	* due that switching textures is relatively slow, the render
-	* layer-by-layer context is not practicable. To bypass this problem
-	* this lines of code stack all layers and later render all at once.
-	* Because of the stylesheet possibility to mixing render-to-texture layers
-	* and 'live'-layers (f.e. symbols) it is necessary to create more stacks. For example
-	* a symbol-layer is in between of fill-layers.
-	* @param layer - the layer to render
-	* @param style - the style the stacked layers and their tile managers come from
-	* @param frameRenderContext - shared state for the current render
-	* @returns if true layer is rendered to texture, otherwise false
-	*/
-	renderLayer(layer, style, frameRenderContext) {
-		if (layer.muted || layer.isHidden(frameRenderContext.projectedCamera.zoom)) return false;
-		const renderedToTexture = isRenderedToTexture(layer);
-		if (this._drapedLayerIds) {
-			if (!this._stacks.length && this._drapedLayerIds.length) {
-				this._stacks.push(this._drapedLayerIds);
-				this._renderStack(style, frameRenderContext);
-			}
-			return renderedToTexture;
-		}
-		const isLastLayer = this._renderableLayerIds[this._renderableLayerIds.length - 1] === layer.id;
-		if (renderedToTexture) {
-			if (!this._prevRenderedToTexture) this._stacks.push([]);
-			this._prevRenderedToTexture = true;
-			this._stacks[this._stacks.length - 1].push(layer.id);
-			if (!isLastLayer) return true;
-		}
-		if (this._prevRenderedToTexture || renderedToTexture && isLastLayer) {
-			this._prevRenderedToTexture = renderedToTexture;
-			this._renderStack(style, frameRenderContext);
-			return renderedToTexture;
-		}
-		return false;
-	}
-	/** Render the last stack into each terrain tile's texture where it is not cached, then drape them. */
-	_renderStack(style, frameRenderContext) {
-		const painter = this.painter;
-		const stack = this._stacks.length - 1, layers = this._stacks[stack] || [];
-		frameRenderContext.isRenderingToTexture = true;
-		setFrameUniformWorldSize(painter.context.frameUniformBuffer, this.rttSize, this.rttSize);
-		const programsPending = painter.context.programsPending;
-		const incomplete = [];
-		for (const tile of this._renderableTiles) {
-			this._rttTiles.push(tile);
-			if (tile.getRTT(stack)) continue;
-			const obj = tile.acquireRTT(painter, stack, this.rttSize);
-			painter.bindRTT(obj);
-			painter.context.clear({
-				color: Color.transparent,
-				stencil: 0
-			});
-			frameRenderContext.invalidateTileClippingMasks();
-			painter.context.programsPending = false;
-			for (const layerId of layers) {
-				const layer = style._layers[layerId];
-				const coords = layer.source ? this._coordsAscending[layer.source][tile.tileID.key] : [tile.tileID];
-				painter.context.viewport.set([
-					0,
-					0,
-					this.rttSize,
-					this.rttSize
-				]);
-				frameRenderContext.renderTileClippingMasks(layer, coords);
-				painter.renderLayer(painter, style.tileManagers[layer.source], layer, coords, frameRenderContext);
-				const fingerprintKey = rttFingerprintKey(layer);
-				if (fingerprintKey) tile.rttFingerprint[fingerprintKey] = this._rttFingerprints[fingerprintKey][tile.tileID.key];
-			}
-			obj.texture.generateMipmap();
-			if (painter.context.programsPending) incomplete.push(tile);
-		}
-		painter.context.programsPending = programsPending || incomplete.length > 0;
-		frameRenderContext.isRenderingToTexture = false;
-		frameRenderContext.invalidateTileClippingMasks();
-		setFrameUniformWorldSize(painter.context.frameUniformBuffer, painter.context.gl.drawingBufferWidth, painter.context.gl.drawingBufferHeight);
-		drawTerrain(this.painter, this.terrain, this._rttTiles, frameRenderContext);
-		this._rttTiles = [];
-		for (const tile of incomplete) tile.releaseRTTStack(painter, stack);
 	}
 };
 // src/ui/default_locale.ts
@@ -61942,9 +62296,9 @@ var Map$1 = class extends Evented {
 		this._mapId = uniqueId();
 		this._styleUrl = null;
 		this._missingStyleImageResolver = null;
-		this._lostContextSnapshot = {
-			style: null,
-			images: {}
+		this._updateProjectionTransition = (zoom) => {
+			const projection = this.style?.projection;
+			if (projection) this._camera.setProjectionTransition(projection.getTransitionStateForZoom(zoom));
 		};
 		this._contextLost = (event) => {
 			event.preventDefault();
@@ -61953,11 +62307,12 @@ var Map$1 = class extends Evented {
 				this._frameRequest = null;
 			}
 			this.painter.destroy();
-			this._lostContextSnapshot = this._takeStyleSnapshot();
 			if (!this.style) {
 				this.fire(new MapContextEvent("webglcontextlost", { originalEvent: event }));
 				return;
 			}
+			this._createStyleSnapshot();
+			this._store.setState({ styleLostWithContext: true });
 			this._warnAboutUnrestorableLayers();
 			this.style.off("error", this._onStyleError);
 			this.style.destroy();
@@ -61965,11 +62320,10 @@ var Map$1 = class extends Evented {
 			this.fire(new MapContextEvent("webglcontextlost", { originalEvent: event }));
 		};
 		this._contextRestored = (event) => {
-			this._restoreStyleSnapshot(this._lostContextSnapshot);
-			this._lostContextSnapshot = {
-				style: null,
-				images: {}
-			};
+			if (this._store.getState().styleLostWithContext) {
+				this._store.setState({ styleLostWithContext: false });
+				this._restoreStyleSnapshot();
+			}
 			try {
 				this._setupPainter();
 			} catch (error) {
@@ -61988,10 +62342,10 @@ var Map$1 = class extends Evented {
 				this.style.once("style.load", this._handleWorkersRestarted);
 				return;
 			}
-			const snapshot = this._takeStyleSnapshot();
+			this._createStyleSnapshot();
 			this._warnAboutUnrestorableLayers();
 			this.fire(new MapContextEvent("webglcontextlost", { originalEvent: new globalThis.Event("webglcontextlost") }));
-			this._restoreStyleSnapshot(snapshot);
+			this._restoreStyleSnapshot();
 			this._update();
 			this.fire(new MapContextEvent("webglcontextrestored", { originalEvent: new globalThis.Event("webglcontextrestored") }));
 		};
@@ -62042,6 +62396,7 @@ var Map$1 = class extends Evented {
 			transformCameraUpdate: resolvedOptions.transformCameraUpdate
 		});
 		this._camera.setEventedParent(this);
+		subscribeToSlice(this._store, (state) => state.camera.view.zoom, this._updateProjectionTransition);
 		this._interactive = resolvedOptions.interactive;
 		this._maxTileCacheSize = resolvedOptions.maxTileCacheSize;
 		this._maxTileCacheZoomLevels = resolvedOptions.maxTileCacheZoomLevels;
@@ -62983,7 +63338,7 @@ var Map$1 = class extends Evented {
 	* ```
 	*/
 	resize(eventData, constrainView = true) {
-		if (this._lostContextSnapshot.style !== null) return this;
+		if (this._store.getState().styleLostWithContext) return this;
 		this._resizeInternal(constrainView);
 		const fireMoving = !this._camera.isMoving();
 		if (fireMoving) {
@@ -63797,7 +64152,7 @@ var Map$1 = class extends Evented {
 			this.style?.projection?.destroy();
 			delete this.style;
 			return this;
-		} else this.style = new Style(this, options || {});
+		} else this.style = new Style(this, this._store, options || {});
 		this.style.setEventedParent(this, { style: this.style });
 		this.style.on("error", this._onStyleError);
 		if (typeof style === "string") this.style.loadURL(style, options, previousStyle);
@@ -63806,7 +64161,7 @@ var Map$1 = class extends Evented {
 	}
 	_lazyInitEmptyStyle() {
 		if (!this.style) {
-			this.style = new Style(this, {});
+			this.style = new Style(this, this._store);
 			this.style.setEventedParent(this, { style: this.style });
 			this.style.on("error", this._onStyleError);
 			this.style.loadEmpty();
@@ -63870,20 +64225,6 @@ var Map$1 = class extends Evented {
 	*/
 	getStyleUrl() {
 		return this._styleUrl;
-	}
-	/**
-	* @internal
-	* Snapshots the serialized style and cloned images so {@link Map._restoreStyleSnapshot} can rebuild them.
-	*/
-	_takeStyleSnapshot() {
-		if (this.style) return {
-			style: this.style.serialize(),
-			images: this.style.imageManager.cloneImages()
-		};
-		return {
-			style: null,
-			images: {}
-		};
 	}
 	/**
 	* Returns a Boolean indicating whether the map's style is fully loaded.
@@ -63996,7 +64337,7 @@ var Map$1 = class extends Evented {
 				if (thisLayer.type === "color-relief" && thisLayer.source === options.source) warnOnce("You are using the same source for a color-relief layer and for 3D terrain. Please consider using two separate sources to improve rendering quality.");
 			}
 			if (this.terrain) this.terrain.destroy();
-			this.terrain = new Terrain(this.painter, tileManager, options, this._terrainSkirtLength, () => this._camera.context.worldCoordinateHelper);
+			this.terrain = new Terrain(this.painter, tileManager, options, this._store, this._terrainSkirtLength, () => this._camera.context.worldCoordinateHelper);
 			this.painter.renderToTexture = new RenderToTexture(this.painter, this.terrain, this._drapeBeneath);
 			this._camera.setTerrain(this.terrain);
 			this._terrainDataCallback = (e) => this._handleTerrainDataEvent(e, options.source);
@@ -64018,7 +64359,7 @@ var Map$1 = class extends Evented {
 		}
 		if (isTerrainSourceEvent && event.tile) {
 			this.painter.markTerrainDepthDirty();
-			this._camera.applyTerrainChange();
+			this.terrain.tileManager.onDEMTileLoaded();
 		}
 		if (!event.tile) return;
 		if (event.source?.type === "image") {
@@ -65173,13 +65514,35 @@ var Map$1 = class extends Evented {
 		}
 	}
 	/**
-	* Rebuilds the style from a snapshot taken by {@link Map._takeStyleSnapshot}. A rebuilt style
+	* Writes into the map's state what {@link Map._restoreStyleSnapshot} rebuilds the style from: copies of its images
+	* and, once it has loaded, its serialized form. A serialized style already has `transformStyle` applied, so it is
+	* rebuilt without the options it was loaded with. A style that has not loaded yet serializes to nothing, and keeps
+	* the definition and options it is loading from.
+	*/
+	_createStyleSnapshot() {
+		const images = this.style.imageManager.cloneImages();
+		const definition = this.style.serialize();
+		this._store.setState(({ style }) => ({ style: definition ? {
+			definition,
+			options: {},
+			images
+		} : {
+			...style,
+			images
+		} }));
+	}
+	/**
+	* Rebuilds the style from the map's state, as {@link Map._createStyleSnapshot} left it. A rebuilt style
 	* starts with empty atlases, so images that render themselves with WebGL owe every atlas a
 	* fresh render.
 	*/
-	_restoreStyleSnapshot({ style, images }) {
-		if (!style) return;
-		this.setStyle(style, { diff: false });
+	_restoreStyleSnapshot() {
+		const { definition, options, images } = this._store.getState().style;
+		if (!definition) return;
+		this.setStyle(definition, {
+			...options,
+			diff: false
+		});
 		if (!this.style) return;
 		this.style.imageManager.images = images;
 		for (const [id, image] of Object.entries(images)) if (image.isWebGLImage) this.style.imageManager.updateImage(id, image, false);
@@ -65571,6 +65934,7 @@ var NavigationControl = class {
 			...defaultOptions$3,
 			...options
 		};
+		this._subscriptions = [];
 		this._container = DOM.create("div", "maplibregl-ctrl maplibregl-ctrl-group");
 		this._container.addEventListener("contextmenu", (e) => e.preventDefault());
 		if (this.options.showZoom) {
@@ -65595,6 +65959,7 @@ var NavigationControl = class {
 			this._setButtonTitle(this._zoomInButton, "ZoomIn");
 			this._setButtonTitle(this._zoomOutButton, "ZoomOut");
 			this._map.on("move", this._updateZoomButtons);
+			this._subscriptions.push(subscribeToSlice(map._store, (state) => state.camera.view.minZoom, this._updateZoomButtons), subscribeToSlice(map._store, (state) => state.camera.view.maxZoom, this._updateZoomButtons));
 			this._updateZoomButtons();
 		}
 		if (this.options.showCompass) {
@@ -65611,6 +65976,8 @@ var NavigationControl = class {
 	onRemove() {
 		this._container.remove();
 		if (this.options.showZoom) this._map.off("move", this._updateZoomButtons);
+		for (const unsubscribe of this._subscriptions) unsubscribe();
+		this._subscriptions = [];
 		if (this.options.showCompass) {
 			if (this.options.visualizePitch) this._map.off("pitch", this._rotateCompassArrow);
 			if (this.options.visualizeRoll) this._map.off("roll", this._rotateCompassArrow);
@@ -66566,6 +66933,20 @@ var GeolocatePositionEvent = class extends Event {};
 * @group Event Related
 */
 var GeolocateErrorEvent = class extends Event {};
+/** Reads the position payload from the browser, including attributes defined on its prototype. */
+function createPositionEvent(type, { coords, timestamp }) {
+	return new GeolocatePositionEvent(type, {
+		coords,
+		timestamp
+	});
+}
+/** Reads the error payload from the browser, including attributes defined on its prototype. */
+function createErrorEvent({ code, message }) {
+	return new GeolocateErrorEvent("error", {
+		code,
+		message
+	});
+}
 /**
 * A `GeolocateControl` control provides a button that uses the browser's geolocation
 * API to locate the user on the map.
@@ -66756,7 +67137,7 @@ var GeolocateControl = class extends Evented {
 			if (!this._map) return;
 			if (this._isOutOfMapMaxBounds(position)) {
 				this._setErrorState();
-				this.fire(new GeolocatePositionEvent("outofmaxbounds", position));
+				this.fire(createPositionEvent("outofmaxbounds", position));
 				this._updateMarker();
 				this._finish();
 				return;
@@ -66785,7 +67166,7 @@ var GeolocateControl = class extends Evented {
 			if (this.options.showUserLocation && this._watchState !== "OFF") this._updateMarker(position);
 			if (!this.options.trackUserLocation || this._watchState === "ACTIVE_LOCK") this._updateCamera(position);
 			if (this.options.showUserLocation) this._dotElement.classList.remove("maplibregl-user-location-dot-stale");
-			this.fire(new GeolocatePositionEvent("geolocate", position));
+			this.fire(createPositionEvent("geolocate", position));
 			this._finish();
 		};
 		this._updateCamera = (position) => {
@@ -66843,7 +67224,7 @@ var GeolocateControl = class extends Evented {
 			} else if (error.code === 3 && noTimeout) return;
 			else this._setErrorState();
 			if (this._watchState !== "OFF" && this.options.showUserLocation) this._dotElement.classList.add("maplibregl-user-location-dot-stale");
-			this.fire(new GeolocateErrorEvent("error", error));
+			this.fire(createErrorEvent(error));
 			this._finish();
 		};
 		this._finish = () => {
@@ -67250,6 +67631,7 @@ var FullscreenControl = class extends Evented {
 	}
 	/** {@inheritDoc IControl.onRemove} */
 	onRemove() {
+		if (this._fullscreen) this._exitFullscreen();
 		this._controlContainer.remove();
 		this._map = null;
 		window.document.removeEventListener(this._fullscreenchange, this._onFullscreenChange);
@@ -67287,11 +67669,22 @@ var FullscreenControl = class extends Evented {
 			if (this._prevCooperativeGesturesEnabled) this._map.cooperativeGestures.enable();
 		}
 	}
+	/**
+	* Exits fullscreen, then right away updates the button, fires `fullscreenend` and restores
+	* cooperative gestures.
+	*
+	* Native fullscreen ends asynchronously, and its `fullscreenchange` event never reaches a control
+	* that is being removed. When the event does arrive, the state already matches and it does nothing.
+	*/
 	_exitFullscreen() {
 		if (this._pseudo) this._togglePseudoFullScreen();
-		else if (window.document.exitFullscreen) window.document.exitFullscreen();
-		else if (window.document.webkitCancelFullScreen) window.document.webkitCancelFullScreen();
-		else this._togglePseudoFullScreen();
+		else if (window.document.exitFullscreen) {
+			window.document.exitFullscreen();
+			this._handleFullscreenChange();
+		} else if (window.document.webkitCancelFullScreen) {
+			window.document.webkitCancelFullScreen();
+			this._handleFullscreenChange();
+		} else this._togglePseudoFullScreen();
 	}
 	_requestFullscreen() {
 		if (this._pseudo) this._togglePseudoFullScreen();

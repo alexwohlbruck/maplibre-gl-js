@@ -1205,6 +1205,338 @@ declare class OverscaledTileID {
     y: number;
   } | null;
 }
+declare class ZoomHistory {
+  lastZoom: number;
+  lastFloorZoom: number;
+  lastIntegerZoom: number;
+  lastIntegerZoomTime: number;
+  first: boolean;
+  constructor();
+  update(z: number, now: number): boolean;
+}
+type CrossfadeParameters = {
+  fromScale: number;
+  toScale: number;
+  t: number;
+};
+/**
+ * @internal
+ * A parameter that can be evaluated to a value.
+ * It's main purpose is a parameter to expression `evaluate` methods.
+ */
+declare class EvaluationParameters implements GlobalProperties {
+  zoom: number;
+  now: number;
+  fadeDuration: number;
+  zoomHistory: ZoomHistory;
+  transition: TransitionSpecification;
+  constructor(zoom: number, options?: any);
+  crossFadingFactor(): number;
+  getCrossfadeParameters(): CrossfadeParameters;
+}
+type TimePoint = number;
+/**
+ * A from-to type
+ */
+type CrossFaded<T> = {
+  to: T;
+  from: T;
+};
+/**
+ * @internal
+ *  Implementations of the `Property` interface:
+ *
+ *  * Hold metadata about a property that's independent of any specific value: stuff like the type of the value,
+ *    the default value, etc. This comes from the style specification JSON.
+ *  * Define behavior that needs to be polymorphic across different properties: "possibly evaluating"
+ *    an input value (see below), and interpolating between two possibly-evaluted values.
+ *
+ *  The type `T` is the fully-evaluated value type (e.g. `number`, `string`, `Color`).
+ *  The type `R` is the intermediate "possibly evaluated" value type. See below.
+ *
+ *  There are two main implementations of the interface -- one for properties that allow data-driven values,
+ *  and one for properties that don't. There are a few "special case" implementations as well: one for properties
+ *  which cross-fade between two values rather than interpolating, one for `heatmap-color` and `line-gradient`,
+ *  and one for `light-position`.
+ */
+interface Property<T, R> {
+  specification: StylePropertySpecification;
+  name: string;
+  possiblyEvaluate(value: PropertyValue<T, R>, parameters: EvaluationParameters, canonical?: CanonicalTileID, availableImages?: string[]): R;
+  interpolate(a: R, b: R, t: number): R;
+}
+/**
+ * @internal
+ *  `PropertyValue` represents the value part of a property key-value unit. It's used to represent both
+ *  paint and layout property values, and regardless of whether or not their property supports data-driven
+ *  expressions.
+ *
+ *  `PropertyValue` stores the raw input value as seen in a style or a runtime styling API call, i.e. one of the
+ *  following:
+ *
+ *    * A constant value of the type appropriate for the property
+ *    * A function which produces a value of that type (but functions are quasi-deprecated in favor of expressions)
+ *    * An expression which produces a value of that type
+ *    * "undefined"/"not present", in which case the property is assumed to take on its default value.
+ *
+ *  In addition to storing the original input value, `PropertyValue` also stores a normalized representation,
+ *  effectively treating functions as if they are expressions, and constant or default values as if they are
+ *  (constant) expressions.
+ */
+declare class PropertyValue<T, R> {
+  property: Property<T, R>;
+  value: PropertyValueSpecification<T> | void;
+  expression: StylePropertyExpression;
+  constructor(property: Property<T, R>, value: PropertyValueSpecification<T> | void, rootKey: string, globalState: Record<string, any>);
+  isDataDriven(): boolean;
+  getGlobalStateRefs(): Set<string>;
+  /** Whether the expression reads one of the global state keys in `refs`. */
+  readsGlobalState(refs: string[]): boolean;
+  possiblyEvaluate(parameters: EvaluationParameters, canonical?: CanonicalTileID, availableImages?: string[]): R;
+}
+type TransitionParameters = {
+  now: TimePoint;
+  transition: TransitionSpecification;
+};
+/**
+ * @internal
+ * Paint properties are _transitionable_: they can change in a fluid manner, interpolating or cross-fading between
+ * old and new value. The duration of the transition, and the delay before it begins, is configurable.
+ *
+ * `TransitionablePropertyValue` is a compositional class that stores both the property value and that transition
+ * configuration.
+ *
+ * A `TransitionablePropertyValue` can calculate the next step in the evaluation chain for paint property values:
+ * `TransitioningPropertyValue`.
+ */
+declare class TransitionablePropertyValue<T, R> {
+  property: Property<T, R>;
+  value: PropertyValue<T, R>;
+  transition: TransitionSpecification | void;
+  constructor(property: Property<T, R>, rootKey: string, globalState: Record<string, any>);
+  /** The same `PropertyValue` means `setValue` was never called, so there is nothing to transition to. */
+  transitioned(parameters: TransitionParameters, prior: TransitioningPropertyValue<T, R>): TransitioningPropertyValue<T, R>;
+  untransitioned(): TransitioningPropertyValue<T, R>;
+}
+/**
+ * @internal
+ * `Transitionable` stores a map of all (property name, `TransitionablePropertyValue`) pairs for paint properties of a
+ * given layer type. It can calculate the `TransitioningPropertyValue`s for all of them at once, producing a
+ * `Transitioning` instance for the same set of properties.
+ */
+declare class Transitionable<Props> {
+  _properties: Properties<Props>;
+  _values: { [K in keyof Props]: TransitionablePropertyValue<any, unknown>; };
+  private _globalState;
+  private _rootKey;
+  constructor(properties: Properties<Props>, rootKey: string, globalState: Record<string, any>);
+  /** rootKey of a property, e.g. `layers[3].paint.line-color`. */
+  private _propertyRootKey;
+  hasProperty(name: string): boolean;
+  getValue<S extends keyof Props, T>(name: S): PropertyValueSpecification<T> | void;
+  setValue<S extends keyof Props, T>(name: S, value: PropertyValueSpecification<T> | void): void;
+  /** Applies a whole spec, skipping the values we already hold so they do not transition. */
+  setValues(values: {
+    [name: string]: unknown;
+  }): void;
+  getTransition<S extends keyof Props>(name: S): TransitionSpecification | void;
+  setTransition<S extends keyof Props>(name: S, value: TransitionSpecification | void): void;
+  /** Keeps the transitions running in `transitioning` on `priorGlobalState` where they read one of `refs` live. */
+  retainPriorGlobalState(refs: string[], priorGlobalState: Record<string, any>, transitioning: Transitioning<Props>): void;
+  /** Reads every value that reads one of `refs` again and transitions it from what `transitioning` shows. */
+  applyGlobalStateChange(refs: string[], priorGlobalState: Record<string, any>, transitioning: Transitioning<Props>, parameters: TransitionParameters): Transitioning<Props>;
+  serialize(): any;
+  transitioned(parameters: TransitionParameters, prior: Transitioning<Props>): Transitioning<Props>;
+  untransitioned(): Transitioning<Props>;
+}
+/**
+ * @internal
+ * `TransitioningPropertyValue` implements the first of two intermediate steps in the evaluation chain of a paint
+ * property value. In this step, transitions between old and new values are handled: as long as the transition is in
+ * progress, `TransitioningPropertyValue` maintains a reference to the prior value, and interpolates between it and
+ * the new value based on the current time and the configured transition duration and delay. The product is the next
+ * step in the evaluation chain: the "possibly evaluated" result type `R`. See below for more on this concept.
+ */
+declare class TransitioningPropertyValue<T, R> {
+  property: Property<T, R>;
+  value: PropertyValue<T, R>;
+  prior: TransitioningPropertyValue<T, R>;
+  begin: TimePoint;
+  end: TimePoint;
+  constructor(property: Property<T, R>, value: PropertyValue<T, R>, prior: TransitioningPropertyValue<T, R>, transition: TransitionSpecification, now: TimePoint);
+  possiblyEvaluate(parameters: EvaluationParameters, canonical: CanonicalTileID, availableImages: string[]): R;
+}
+/**
+ * @internal
+ * `Transitioning` stores a map of all (property name, `TransitioningPropertyValue`) pairs for paint properties of a
+ * given layer type. It can calculate the possibly-evaluated values for all of them at once, producing a
+ * `PossiblyEvaluated` instance for the same set of properties.
+ */
+declare class Transitioning<Props> {
+  _properties: Properties<Props>;
+  _values: { [K in keyof Props]: PossiblyEvaluatedPropertyValue<unknown>; };
+  constructor(properties: Properties<Props>);
+  possiblyEvaluate(parameters: EvaluationParameters, canonical?: CanonicalTileID, availableImages?: string[]): PossiblyEvaluated<Props, any>;
+  hasTransition(): boolean;
+}
+/**
+ * Because layout properties are not transitionable, they have a simpler representation and evaluation chain than
+ * paint properties: `PropertyValue`s are possibly evaluated, producing possibly evaluated values, which are then
+ * fully evaluated.
+ *
+ * `Layout` stores a map of all (property name, `PropertyValue`) pairs for layout properties of a
+ * given layer type. It can calculate the possibly-evaluated values for all of them at once, producing a
+ * `PossiblyEvaluated` instance for the same set of properties.
+ */
+declare class Layout<Props> {
+  _properties: Properties<Props>;
+  _values: { [K in keyof Props]: PropertyValue<any, PossiblyEvaluatedPropertyValue<any>>; };
+  private _globalState;
+  private _rootKey;
+  constructor(properties: Properties<Props>, rootKey: string, globalState: Record<string, any>);
+  /** rootKey of a property, e.g. `layers[3].layout.line-cap`. */
+  private _propertyRootKey;
+  hasValue<S extends keyof Props>(name: S): boolean;
+  hasProperty(name: string): boolean;
+  getValue<S extends keyof Props>(name: S): any;
+  setValue<S extends keyof Props>(name: S, value: any): void;
+  serialize(): any;
+  possiblyEvaluate(parameters: EvaluationParameters, canonical?: CanonicalTileID, availableImages?: string[]): PossiblyEvaluated<Props, any>;
+}
+/**
+ * "Possibly evaluated value" is an intermediate stage in the evaluation chain for both paint and layout property
+ * values. The purpose of this stage is to optimize away unnecessary recalculations for data-driven properties. Code
+ * which uses data-driven property values must assume that the value is dependent on feature data, and request that it
+ * be evaluated for each feature. But when that property value is in fact a constant or camera function, the calculation
+ * will not actually depend on the feature, and we can benefit from returning the prior result of having done the
+ * evaluation once, ahead of time, in an intermediate step whose inputs are just the value and "global" parameters
+ * such as current zoom level.
+ *
+ * `PossiblyEvaluatedValue` represents the three possible outcomes of this step: if the input value was a constant or
+ * camera expression, then the "possibly evaluated" result is a constant value. Otherwise, the input value was either
+ * a source or composite expression, and we must defer final evaluation until supplied a feature. We separate
+ * the source and composite cases because they are handled differently when generating GL attributes, buffers, and
+ * uniforms.
+ *
+ * Note that `PossiblyEvaluatedValue` (and `PossiblyEvaluatedPropertyValue`, below) are _not_ used for properties that
+ * do not allow data-driven values. For such properties, we know that the "possibly evaluated" result is always a constant
+ * scalar value. See below.
+ */
+type PossiblyEvaluatedValue<T> = {
+  kind: "constant";
+  value: T;
+} | SourceExpression | CompositeExpression;
+/**
+ * @internal
+ * `PossiblyEvaluatedPropertyValue` is used for data-driven paint and layout property values. It holds a
+ * `PossiblyEvaluatedValue` and the `GlobalProperties` that were used to generate it. You're not allowed to supply
+ * a different set of `GlobalProperties` when performing the final evaluation because they would be ignored in the
+ * case where the input value was a constant or camera function.
+ */
+declare class PossiblyEvaluatedPropertyValue<T> {
+  property: DataDrivenProperty<T>;
+  value: PossiblyEvaluatedValue<T>;
+  parameters: EvaluationParameters;
+  constructor(property: DataDrivenProperty<T>, value: PossiblyEvaluatedValue<T>, parameters: EvaluationParameters);
+  isConstant(): boolean;
+  constantOr(value: T): T;
+  evaluate(feature: Feature, featureState: FeatureState, canonical?: CanonicalTileID, availableImages?: string[]): T;
+}
+/**
+ * @internal
+ * `PossiblyEvaluated` stores a map of all (property name, `R`) pairs for paint or layout properties of a
+ * given layer type.
+ */
+declare class PossiblyEvaluated<Props, PossibleEvaluatedProps> {
+  _properties: Properties<Props>;
+  _values: PossibleEvaluatedProps;
+  constructor(properties: Properties<Props>);
+  get<S extends keyof PossibleEvaluatedProps>(name: S): PossibleEvaluatedProps[S];
+}
+/**
+ * @internal
+ * An implementation of `Property` for properties that do not permit data-driven (source or composite) expressions.
+ * This restriction allows us to declare statically that the result of possibly evaluating this kind of property
+ * is in fact always the scalar type `T`, and can be used without further evaluating the value on a per-feature basis.
+ */
+declare class DataConstantProperty<T> implements Property<T, T> {
+  specification: StylePropertySpecification;
+  name: string;
+  constructor(specification: StylePropertySpecification, name: string);
+  possiblyEvaluate(value: PropertyValue<T, T>, parameters: EvaluationParameters): T;
+  interpolate(a: T, b: T, t: number): T;
+}
+/**
+ * @internal
+ * An implementation of `Property` for properties that permit data-driven (source or composite) expressions.
+ * The result of possibly evaluating this kind of property is `PossiblyEvaluatedPropertyValue<T>`; obtaining
+ * a scalar value `T` requires further evaluation on a per-feature basis.
+ */
+declare class DataDrivenProperty<T> implements Property<T, PossiblyEvaluatedPropertyValue<T>> {
+  specification: StylePropertySpecification;
+  name: string;
+  overrides: any;
+  constructor(specification: StylePropertySpecification, name: string, overrides?: any);
+  possiblyEvaluate(value: PropertyValue<T, PossiblyEvaluatedPropertyValue<T>>, parameters: EvaluationParameters, canonical?: CanonicalTileID, availableImages?: string[]): PossiblyEvaluatedPropertyValue<T>;
+  interpolate(a: PossiblyEvaluatedPropertyValue<T>, b: PossiblyEvaluatedPropertyValue<T>, t: number): PossiblyEvaluatedPropertyValue<T>;
+  evaluate(value: PossiblyEvaluatedValue<T>, parameters: EvaluationParameters, feature: Feature, featureState: FeatureState, canonical?: CanonicalTileID, availableImages?: string[]): T;
+}
+/**
+ * @internal
+ * An implementation of `Property` for  data driven `line-pattern` which are transitioned by cross-fading
+ * rather than interpolation.
+ */
+declare class CrossFadedDataDrivenProperty<T> extends DataDrivenProperty<CrossFaded<T>> {
+  possiblyEvaluate(value: PropertyValue<CrossFaded<T>, PossiblyEvaluatedPropertyValue<CrossFaded<T>>>, parameters: EvaluationParameters, canonical?: CanonicalTileID, availableImages?: string[]): PossiblyEvaluatedPropertyValue<CrossFaded<T>>;
+  evaluate(value: PossiblyEvaluatedValue<CrossFaded<T>>, globals: EvaluationParameters, feature: Feature, featureState: FeatureState, canonical?: CanonicalTileID, availableImages?: string[]): CrossFaded<T>;
+  _calculate(min: T, mid: T, max: T, parameters: EvaluationParameters): CrossFaded<T>;
+  interpolate(a: PossiblyEvaluatedPropertyValue<CrossFaded<T>>): PossiblyEvaluatedPropertyValue<CrossFaded<T>>;
+}
+/**
+ * @internal
+ * An implementation of `Property` for `*-pattern` and `line-dasharray`, which are transitioned by cross-fading
+ * rather than interpolation.
+ */
+declare class CrossFadedProperty<T> implements Property<T, CrossFaded<T>> {
+  specification: StylePropertySpecification;
+  name: string;
+  constructor(specification: StylePropertySpecification, name: string);
+  possiblyEvaluate(value: PropertyValue<T, CrossFaded<T>>, parameters: EvaluationParameters, canonical?: CanonicalTileID, availableImages?: string[]): CrossFaded<T>;
+  _calculate(min: T, mid: T, max: T, parameters: EvaluationParameters): CrossFaded<T>;
+  interpolate(a?: CrossFaded<T> | null): CrossFaded<T>;
+}
+/**
+ * @internal
+ * An implementation of `Property` for `heatmap-color` and `line-gradient`. Interpolation is a no-op, and
+ * evaluation returns a boolean value in order to indicate its presence, but the real
+ * evaluation happens in StyleLayer classes.
+ */
+declare class ColorRampProperty implements Property<Color, boolean> {
+  specification: StylePropertySpecification;
+  name: string;
+  constructor(specification: StylePropertySpecification, name: string);
+  possiblyEvaluate(value: PropertyValue<Color, boolean>, parameters: EvaluationParameters, canonical?: CanonicalTileID, availableImages?: string[]): boolean;
+  interpolate(): boolean;
+}
+/**
+ * @internal
+ * `Properties` holds objects containing default values for the layout or paint property set of a given
+ * layer type. These objects are immutable, and they are used as the prototypes for the `_values` members of
+ * `Transitionable`, `Transitioning`, `Layout`, and `PossiblyEvaluated`. This allows these classes to avoid
+ * doing work in the common case where a property has no explicit value set and should be considered to take
+ * on the default value: using `for (const property of Object.keys(this._values))`, they can iterate over
+ * only the _own_ properties of `_values`, skipping repeated calculation of transitions and possible/final
+ * evaluations for defaults, the result of which will always be the same.
+ */
+declare class Properties<Props> {
+  properties: Props;
+  defaultPropertyValues: { [K in keyof Props]: PropertyValue<unknown, any>; };
+  defaultTransitionablePropertyValues: { [K in keyof Props]: TransitionablePropertyValue<unknown, unknown>; };
+  defaultTransitioningPropertyValues: { [K in keyof Props]: TransitioningPropertyValue<unknown, unknown>; };
+  defaultPossiblyEvaluatedValues: { [K in keyof Props]: PossiblyEvaluatedPropertyValue<unknown>; };
+  overridableProperties: string[];
+  constructor(properties: Props);
+}
 /**
  * A helper for type to omit a property from a type
  */
@@ -1673,338 +2005,6 @@ type ShadedExtrusionUniformsType = ShadingReceiverUniformsType & {
   "u_unit_metres": Uniform1f;
   "u_wall_origin": Uniform2f;
 };
-declare class ZoomHistory {
-  lastZoom: number;
-  lastFloorZoom: number;
-  lastIntegerZoom: number;
-  lastIntegerZoomTime: number;
-  first: boolean;
-  constructor();
-  update(z: number, now: number): boolean;
-}
-type CrossfadeParameters = {
-  fromScale: number;
-  toScale: number;
-  t: number;
-};
-/**
- * @internal
- * A parameter that can be evaluated to a value.
- * It's main purpose is a parameter to expression `evaluate` methods.
- */
-declare class EvaluationParameters implements GlobalProperties {
-  zoom: number;
-  now: number;
-  fadeDuration: number;
-  zoomHistory: ZoomHistory;
-  transition: TransitionSpecification;
-  constructor(zoom: number, options?: any);
-  crossFadingFactor(): number;
-  getCrossfadeParameters(): CrossfadeParameters;
-}
-type TimePoint = number;
-/**
- * A from-to type
- */
-type CrossFaded<T> = {
-  to: T;
-  from: T;
-};
-/**
- * @internal
- *  Implementations of the `Property` interface:
- *
- *  * Hold metadata about a property that's independent of any specific value: stuff like the type of the value,
- *    the default value, etc. This comes from the style specification JSON.
- *  * Define behavior that needs to be polymorphic across different properties: "possibly evaluating"
- *    an input value (see below), and interpolating between two possibly-evaluted values.
- *
- *  The type `T` is the fully-evaluated value type (e.g. `number`, `string`, `Color`).
- *  The type `R` is the intermediate "possibly evaluated" value type. See below.
- *
- *  There are two main implementations of the interface -- one for properties that allow data-driven values,
- *  and one for properties that don't. There are a few "special case" implementations as well: one for properties
- *  which cross-fade between two values rather than interpolating, one for `heatmap-color` and `line-gradient`,
- *  and one for `light-position`.
- */
-interface Property<T, R> {
-  specification: StylePropertySpecification;
-  name: string;
-  possiblyEvaluate(value: PropertyValue<T, R>, parameters: EvaluationParameters, canonical?: CanonicalTileID, availableImages?: string[]): R;
-  interpolate(a: R, b: R, t: number): R;
-}
-/**
- * @internal
- *  `PropertyValue` represents the value part of a property key-value unit. It's used to represent both
- *  paint and layout property values, and regardless of whether or not their property supports data-driven
- *  expressions.
- *
- *  `PropertyValue` stores the raw input value as seen in a style or a runtime styling API call, i.e. one of the
- *  following:
- *
- *    * A constant value of the type appropriate for the property
- *    * A function which produces a value of that type (but functions are quasi-deprecated in favor of expressions)
- *    * An expression which produces a value of that type
- *    * "undefined"/"not present", in which case the property is assumed to take on its default value.
- *
- *  In addition to storing the original input value, `PropertyValue` also stores a normalized representation,
- *  effectively treating functions as if they are expressions, and constant or default values as if they are
- *  (constant) expressions.
- */
-declare class PropertyValue<T, R> {
-  property: Property<T, R>;
-  value: PropertyValueSpecification<T> | void;
-  expression: StylePropertyExpression;
-  constructor(property: Property<T, R>, value: PropertyValueSpecification<T> | void, rootKey: string, globalState: Record<string, any>);
-  isDataDriven(): boolean;
-  getGlobalStateRefs(): Set<string>;
-  /** Whether the expression reads one of the global state keys in `refs`. */
-  readsGlobalState(refs: string[]): boolean;
-  possiblyEvaluate(parameters: EvaluationParameters, canonical?: CanonicalTileID, availableImages?: string[]): R;
-}
-type TransitionParameters = {
-  now: TimePoint;
-  transition: TransitionSpecification;
-};
-/**
- * @internal
- * Paint properties are _transitionable_: they can change in a fluid manner, interpolating or cross-fading between
- * old and new value. The duration of the transition, and the delay before it begins, is configurable.
- *
- * `TransitionablePropertyValue` is a compositional class that stores both the property value and that transition
- * configuration.
- *
- * A `TransitionablePropertyValue` can calculate the next step in the evaluation chain for paint property values:
- * `TransitioningPropertyValue`.
- */
-declare class TransitionablePropertyValue<T, R> {
-  property: Property<T, R>;
-  value: PropertyValue<T, R>;
-  transition: TransitionSpecification | void;
-  constructor(property: Property<T, R>, rootKey: string, globalState: Record<string, any>);
-  /** The same `PropertyValue` means `setValue` was never called, so there is nothing to transition to. */
-  transitioned(parameters: TransitionParameters, prior: TransitioningPropertyValue<T, R>): TransitioningPropertyValue<T, R>;
-  untransitioned(): TransitioningPropertyValue<T, R>;
-}
-/**
- * @internal
- * `Transitionable` stores a map of all (property name, `TransitionablePropertyValue`) pairs for paint properties of a
- * given layer type. It can calculate the `TransitioningPropertyValue`s for all of them at once, producing a
- * `Transitioning` instance for the same set of properties.
- */
-declare class Transitionable<Props> {
-  _properties: Properties<Props>;
-  _values: { [K in keyof Props]: TransitionablePropertyValue<any, unknown>; };
-  private _globalState;
-  private _rootKey;
-  constructor(properties: Properties<Props>, rootKey: string, globalState: Record<string, any>);
-  /** rootKey of a property, e.g. `layers[3].paint.line-color`. */
-  private _propertyRootKey;
-  hasProperty(name: string): boolean;
-  getValue<S extends keyof Props, T>(name: S): PropertyValueSpecification<T> | void;
-  setValue<S extends keyof Props, T>(name: S, value: PropertyValueSpecification<T> | void): void;
-  /** Applies a whole spec, skipping the values we already hold so they do not transition. */
-  setValues(values: {
-    [name: string]: unknown;
-  }): void;
-  getTransition<S extends keyof Props>(name: S): TransitionSpecification | void;
-  setTransition<S extends keyof Props>(name: S, value: TransitionSpecification | void): void;
-  /** Keeps the transitions running in `transitioning` on `priorGlobalState` where they read one of `refs` live. */
-  retainPriorGlobalState(refs: string[], priorGlobalState: Record<string, any>, transitioning: Transitioning<Props>): void;
-  /** Reads every value that reads one of `refs` again and transitions it from what `transitioning` shows. */
-  applyGlobalStateChange(refs: string[], priorGlobalState: Record<string, any>, transitioning: Transitioning<Props>, parameters: TransitionParameters): Transitioning<Props>;
-  serialize(): any;
-  transitioned(parameters: TransitionParameters, prior: Transitioning<Props>): Transitioning<Props>;
-  untransitioned(): Transitioning<Props>;
-}
-/**
- * @internal
- * `TransitioningPropertyValue` implements the first of two intermediate steps in the evaluation chain of a paint
- * property value. In this step, transitions between old and new values are handled: as long as the transition is in
- * progress, `TransitioningPropertyValue` maintains a reference to the prior value, and interpolates between it and
- * the new value based on the current time and the configured transition duration and delay. The product is the next
- * step in the evaluation chain: the "possibly evaluated" result type `R`. See below for more on this concept.
- */
-declare class TransitioningPropertyValue<T, R> {
-  property: Property<T, R>;
-  value: PropertyValue<T, R>;
-  prior: TransitioningPropertyValue<T, R>;
-  begin: TimePoint;
-  end: TimePoint;
-  constructor(property: Property<T, R>, value: PropertyValue<T, R>, prior: TransitioningPropertyValue<T, R>, transition: TransitionSpecification, now: TimePoint);
-  possiblyEvaluate(parameters: EvaluationParameters, canonical: CanonicalTileID, availableImages: string[]): R;
-}
-/**
- * @internal
- * `Transitioning` stores a map of all (property name, `TransitioningPropertyValue`) pairs for paint properties of a
- * given layer type. It can calculate the possibly-evaluated values for all of them at once, producing a
- * `PossiblyEvaluated` instance for the same set of properties.
- */
-declare class Transitioning<Props> {
-  _properties: Properties<Props>;
-  _values: { [K in keyof Props]: PossiblyEvaluatedPropertyValue<unknown>; };
-  constructor(properties: Properties<Props>);
-  possiblyEvaluate(parameters: EvaluationParameters, canonical?: CanonicalTileID, availableImages?: string[]): PossiblyEvaluated<Props, any>;
-  hasTransition(): boolean;
-}
-/**
- * Because layout properties are not transitionable, they have a simpler representation and evaluation chain than
- * paint properties: `PropertyValue`s are possibly evaluated, producing possibly evaluated values, which are then
- * fully evaluated.
- *
- * `Layout` stores a map of all (property name, `PropertyValue`) pairs for layout properties of a
- * given layer type. It can calculate the possibly-evaluated values for all of them at once, producing a
- * `PossiblyEvaluated` instance for the same set of properties.
- */
-declare class Layout<Props> {
-  _properties: Properties<Props>;
-  _values: { [K in keyof Props]: PropertyValue<any, PossiblyEvaluatedPropertyValue<any>>; };
-  private _globalState;
-  private _rootKey;
-  constructor(properties: Properties<Props>, rootKey: string, globalState: Record<string, any>);
-  /** rootKey of a property, e.g. `layers[3].layout.line-cap`. */
-  private _propertyRootKey;
-  hasValue<S extends keyof Props>(name: S): boolean;
-  hasProperty(name: string): boolean;
-  getValue<S extends keyof Props>(name: S): any;
-  setValue<S extends keyof Props>(name: S, value: any): void;
-  serialize(): any;
-  possiblyEvaluate(parameters: EvaluationParameters, canonical?: CanonicalTileID, availableImages?: string[]): PossiblyEvaluated<Props, any>;
-}
-/**
- * "Possibly evaluated value" is an intermediate stage in the evaluation chain for both paint and layout property
- * values. The purpose of this stage is to optimize away unnecessary recalculations for data-driven properties. Code
- * which uses data-driven property values must assume that the value is dependent on feature data, and request that it
- * be evaluated for each feature. But when that property value is in fact a constant or camera function, the calculation
- * will not actually depend on the feature, and we can benefit from returning the prior result of having done the
- * evaluation once, ahead of time, in an intermediate step whose inputs are just the value and "global" parameters
- * such as current zoom level.
- *
- * `PossiblyEvaluatedValue` represents the three possible outcomes of this step: if the input value was a constant or
- * camera expression, then the "possibly evaluated" result is a constant value. Otherwise, the input value was either
- * a source or composite expression, and we must defer final evaluation until supplied a feature. We separate
- * the source and composite cases because they are handled differently when generating GL attributes, buffers, and
- * uniforms.
- *
- * Note that `PossiblyEvaluatedValue` (and `PossiblyEvaluatedPropertyValue`, below) are _not_ used for properties that
- * do not allow data-driven values. For such properties, we know that the "possibly evaluated" result is always a constant
- * scalar value. See below.
- */
-type PossiblyEvaluatedValue<T> = {
-  kind: "constant";
-  value: T;
-} | SourceExpression | CompositeExpression;
-/**
- * @internal
- * `PossiblyEvaluatedPropertyValue` is used for data-driven paint and layout property values. It holds a
- * `PossiblyEvaluatedValue` and the `GlobalProperties` that were used to generate it. You're not allowed to supply
- * a different set of `GlobalProperties` when performing the final evaluation because they would be ignored in the
- * case where the input value was a constant or camera function.
- */
-declare class PossiblyEvaluatedPropertyValue<T> {
-  property: DataDrivenProperty<T>;
-  value: PossiblyEvaluatedValue<T>;
-  parameters: EvaluationParameters;
-  constructor(property: DataDrivenProperty<T>, value: PossiblyEvaluatedValue<T>, parameters: EvaluationParameters);
-  isConstant(): boolean;
-  constantOr(value: T): T;
-  evaluate(feature: Feature, featureState: FeatureState, canonical?: CanonicalTileID, availableImages?: string[]): T;
-}
-/**
- * @internal
- * `PossiblyEvaluated` stores a map of all (property name, `R`) pairs for paint or layout properties of a
- * given layer type.
- */
-declare class PossiblyEvaluated<Props, PossibleEvaluatedProps> {
-  _properties: Properties<Props>;
-  _values: PossibleEvaluatedProps;
-  constructor(properties: Properties<Props>);
-  get<S extends keyof PossibleEvaluatedProps>(name: S): PossibleEvaluatedProps[S];
-}
-/**
- * @internal
- * An implementation of `Property` for properties that do not permit data-driven (source or composite) expressions.
- * This restriction allows us to declare statically that the result of possibly evaluating this kind of property
- * is in fact always the scalar type `T`, and can be used without further evaluating the value on a per-feature basis.
- */
-declare class DataConstantProperty<T> implements Property<T, T> {
-  specification: StylePropertySpecification;
-  name: string;
-  constructor(specification: StylePropertySpecification, name: string);
-  possiblyEvaluate(value: PropertyValue<T, T>, parameters: EvaluationParameters): T;
-  interpolate(a: T, b: T, t: number): T;
-}
-/**
- * @internal
- * An implementation of `Property` for properties that permit data-driven (source or composite) expressions.
- * The result of possibly evaluating this kind of property is `PossiblyEvaluatedPropertyValue<T>`; obtaining
- * a scalar value `T` requires further evaluation on a per-feature basis.
- */
-declare class DataDrivenProperty<T> implements Property<T, PossiblyEvaluatedPropertyValue<T>> {
-  specification: StylePropertySpecification;
-  name: string;
-  overrides: any;
-  constructor(specification: StylePropertySpecification, name: string, overrides?: any);
-  possiblyEvaluate(value: PropertyValue<T, PossiblyEvaluatedPropertyValue<T>>, parameters: EvaluationParameters, canonical?: CanonicalTileID, availableImages?: string[]): PossiblyEvaluatedPropertyValue<T>;
-  interpolate(a: PossiblyEvaluatedPropertyValue<T>, b: PossiblyEvaluatedPropertyValue<T>, t: number): PossiblyEvaluatedPropertyValue<T>;
-  evaluate(value: PossiblyEvaluatedValue<T>, parameters: EvaluationParameters, feature: Feature, featureState: FeatureState, canonical?: CanonicalTileID, availableImages?: string[]): T;
-}
-/**
- * @internal
- * An implementation of `Property` for  data driven `line-pattern` which are transitioned by cross-fading
- * rather than interpolation.
- */
-declare class CrossFadedDataDrivenProperty<T> extends DataDrivenProperty<CrossFaded<T>> {
-  possiblyEvaluate(value: PropertyValue<CrossFaded<T>, PossiblyEvaluatedPropertyValue<CrossFaded<T>>>, parameters: EvaluationParameters, canonical?: CanonicalTileID, availableImages?: string[]): PossiblyEvaluatedPropertyValue<CrossFaded<T>>;
-  evaluate(value: PossiblyEvaluatedValue<CrossFaded<T>>, globals: EvaluationParameters, feature: Feature, featureState: FeatureState, canonical?: CanonicalTileID, availableImages?: string[]): CrossFaded<T>;
-  _calculate(min: T, mid: T, max: T, parameters: EvaluationParameters): CrossFaded<T>;
-  interpolate(a: PossiblyEvaluatedPropertyValue<CrossFaded<T>>): PossiblyEvaluatedPropertyValue<CrossFaded<T>>;
-}
-/**
- * @internal
- * An implementation of `Property` for `*-pattern` and `line-dasharray`, which are transitioned by cross-fading
- * rather than interpolation.
- */
-declare class CrossFadedProperty<T> implements Property<T, CrossFaded<T>> {
-  specification: StylePropertySpecification;
-  name: string;
-  constructor(specification: StylePropertySpecification, name: string);
-  possiblyEvaluate(value: PropertyValue<T, CrossFaded<T>>, parameters: EvaluationParameters, canonical?: CanonicalTileID, availableImages?: string[]): CrossFaded<T>;
-  _calculate(min: T, mid: T, max: T, parameters: EvaluationParameters): CrossFaded<T>;
-  interpolate(a?: CrossFaded<T> | null): CrossFaded<T>;
-}
-/**
- * @internal
- * An implementation of `Property` for `heatmap-color` and `line-gradient`. Interpolation is a no-op, and
- * evaluation returns a boolean value in order to indicate its presence, but the real
- * evaluation happens in StyleLayer classes.
- */
-declare class ColorRampProperty implements Property<Color, boolean> {
-  specification: StylePropertySpecification;
-  name: string;
-  constructor(specification: StylePropertySpecification, name: string);
-  possiblyEvaluate(value: PropertyValue<Color, boolean>, parameters: EvaluationParameters, canonical?: CanonicalTileID, availableImages?: string[]): boolean;
-  interpolate(): boolean;
-}
-/**
- * @internal
- * `Properties` holds objects containing default values for the layout or paint property set of a given
- * layer type. These objects are immutable, and they are used as the prototypes for the `_values` members of
- * `Transitionable`, `Transitioning`, `Layout`, and `PossiblyEvaluated`. This allows these classes to avoid
- * doing work in the common case where a property has no explicit value set and should be considered to take
- * on the default value: using `for (const property of Object.keys(this._values))`, they can iterate over
- * only the _own_ properties of `_values`, skipping repeated calculation of transitions and possible/final
- * evaluations for defaults, the result of which will always be the same.
- */
-declare class Properties<Props> {
-  properties: Props;
-  defaultPropertyValues: { [K in keyof Props]: PropertyValue<unknown, any>; };
-  defaultTransitionablePropertyValues: { [K in keyof Props]: TransitionablePropertyValue<unknown, unknown>; };
-  defaultTransitioningPropertyValues: { [K in keyof Props]: TransitioningPropertyValue<unknown, unknown>; };
-  defaultPossiblyEvaluatedValues: { [K in keyof Props]: PossiblyEvaluatedPropertyValue<unknown>; };
-  overridableProperties: string[];
-  constructor(properties: Props);
-}
 type SkyProps = {
   "sky-color": DataConstantProperty<Color>;
   "horizon-color": DataConstantProperty<Color>;
@@ -2200,44 +2200,23 @@ declare class SubdivisionGranularitySetting {
    */
   static readonly noSubdivision: SubdivisionGranularitySetting;
 }
-type SerializedGrid = {
-  buffer: ArrayBuffer;
+declare class HeatmapBucket extends CircleBucket<HeatmapStyleLayer> {
+  layers: HeatmapStyleLayer[];
+}
+type HeatmapPaintProps = {
+  "heatmap-radius": DataDrivenProperty<number>;
+  "heatmap-weight": DataDrivenProperty<number>;
+  "heatmap-intensity": DataConstantProperty<number>;
+  "heatmap-color": ColorRampProperty;
+  "heatmap-opacity": DataConstantProperty<number>;
 };
-declare class TransferableGridIndex {
-  cells: number[][];
-  arrayBuffer: ArrayBuffer;
-  d: number;
-  keys: number[];
-  bboxes: number[];
-  n: number;
-  extent: number;
-  padding: number;
-  scale: any;
-  uid: number;
-  min: number;
-  max: number;
-  constructor(extent: number | ArrayBuffer, n?: number, padding?: number);
-  insert(key: number, x1: number, y1: number, x2: number, y2: number): void;
-  _insertReadonly(): void;
-  _insertCell(x1: number, y1: number, x2: number, y2: number, cellIndex: number, uid: number): void;
-  query(x1: number, y1: number, x2: number, y2: number, intersectionTest?: (x1: number, y1: number, x2: number, y2: number) => boolean): number[];
-  _queryCell(x1: number, y1: number, x2: number, y2: number, cellIndex: number, result: number[], seenUids: Record<number, boolean>, intersectionTest: (x1: number, y1: number, x2: number, y2: number) => boolean): void;
-  _forEachCell(x1: number, y1: number, x2: number, y2: number, fn: Function, arg1: unknown, arg2: unknown, intersectionTest?: (x1: number, y1: number, x2: number, y2: number) => boolean): void;
-  _convertFromCellCoord(x: number): number;
-  _convertToCellCoord(x: number): number;
-  toArrayBuffer(): ArrayBuffer;
-  static serialize(grid: TransferableGridIndex, transferables?: Transferable[]): SerializedGrid;
-  static deserialize(serialized: SerializedGrid): TransferableGridIndex;
-}
-declare class DictionaryCoder {
-  _stringToNumber: {
-    [_: string]: number;
-  };
-  _numberToString: string[];
-  constructor(strings: string[]);
-  encode(string: string): number;
-  decode(n: number): string;
-}
+type HeatmapPaintPropsPossiblyEvaluated = {
+  "heatmap-radius": PossiblyEvaluatedPropertyValue<number>;
+  "heatmap-weight": PossiblyEvaluatedPropertyValue<number>;
+  "heatmap-intensity": number;
+  "heatmap-color": ColorRampProperty;
+  "heatmap-opacity": number;
+};
 type Size = {
   width: number;
   height: number;
@@ -2275,6 +2254,277 @@ declare class RGBAImage {
   clone(): RGBAImage;
   static copy(srcImg: RGBAImage | ImageData, dstImg: RGBAImage, srcPt: Point2D, dstPt: Point2D, size: Size): void;
   setPixel(row: number, col: number, value: Color): void;
+}
+type BlendFuncConstant = WebGLRenderingContextBase["ZERO"] | WebGLRenderingContextBase["ONE"] | WebGLRenderingContextBase["SRC_COLOR"] | WebGLRenderingContextBase["ONE_MINUS_SRC_COLOR"] | WebGLRenderingContextBase["DST_COLOR"] | WebGLRenderingContextBase["ONE_MINUS_DST_COLOR"] | WebGLRenderingContextBase["SRC_ALPHA"] | WebGLRenderingContextBase["ONE_MINUS_SRC_ALPHA"] | WebGLRenderingContextBase["DST_ALPHA"] | WebGLRenderingContextBase["ONE_MINUS_DST_ALPHA"] | WebGLRenderingContextBase["CONSTANT_COLOR"] | WebGLRenderingContextBase["ONE_MINUS_CONSTANT_COLOR"] | WebGLRenderingContextBase["CONSTANT_ALPHA"] | WebGLRenderingContextBase["ONE_MINUS_CONSTANT_ALPHA"] | WebGLRenderingContextBase["BLEND_COLOR"];
+type BlendFuncType = [BlendFuncConstant, BlendFuncConstant];
+type BlendEquationType = WebGLRenderingContextBase["FUNC_ADD"] | WebGLRenderingContextBase["FUNC_SUBTRACT"] | WebGLRenderingContextBase["FUNC_REVERSE_SUBTRACT"];
+type ColorMaskType = [boolean, boolean, boolean, boolean];
+type CompareFuncType = WebGLRenderingContextBase["NEVER"] | WebGLRenderingContextBase["LESS"] | WebGLRenderingContextBase["EQUAL"] | WebGLRenderingContextBase["LEQUAL"] | WebGLRenderingContextBase["GREATER"] | WebGLRenderingContextBase["NOTEQUAL"] | WebGLRenderingContextBase["GEQUAL"] | WebGLRenderingContextBase["ALWAYS"];
+type DepthMaskType = boolean;
+type DepthRangeType = [number, number];
+type DepthFuncType = CompareFuncType;
+type StencilFuncType = {
+  func: CompareFuncType;
+  ref: number;
+  mask: number;
+};
+type StencilOpConstant = WebGLRenderingContextBase["KEEP"] | WebGLRenderingContextBase["ZERO"] | WebGLRenderingContextBase["REPLACE"] | WebGLRenderingContextBase["INCR"] | WebGLRenderingContextBase["INCR_WRAP"] | WebGLRenderingContextBase["DECR"] | WebGLRenderingContextBase["DECR_WRAP"] | WebGLRenderingContextBase["INVERT"];
+type StencilOpType = [StencilOpConstant, StencilOpConstant, StencilOpConstant];
+type TextureUnitType = number;
+type ViewportType = [number, number, number, number];
+type StencilTestGL = {
+  func: WebGLRenderingContextBase["NEVER"];
+  mask: 0;
+} | {
+  func: WebGLRenderingContextBase["LESS"];
+  mask: number;
+} | {
+  func: WebGLRenderingContextBase["EQUAL"];
+  mask: number;
+} | {
+  func: WebGLRenderingContextBase["LEQUAL"];
+  mask: number;
+} | {
+  func: WebGLRenderingContextBase["GREATER"];
+  mask: number;
+} | {
+  func: WebGLRenderingContextBase["NOTEQUAL"];
+  mask: number;
+} | {
+  func: WebGLRenderingContextBase["GEQUAL"];
+  mask: number;
+} | {
+  func: WebGLRenderingContextBase["ALWAYS"];
+  mask: 0;
+};
+type CullFaceModeType = WebGLRenderingContextBase["FRONT"] | WebGLRenderingContextBase["BACK"] | WebGLRenderingContextBase["FRONT_AND_BACK"];
+type FrontFaceType = WebGLRenderingContextBase["CW"] | WebGLRenderingContextBase["CCW"];
+interface IValue<T> {
+  current: T;
+  default: T;
+  dirty: boolean;
+  get(): T;
+  setDefault(): void;
+  set(value: T): void;
+}
+declare class BaseValue<T> implements IValue<T> {
+  gl: WebGL2RenderingContext;
+  current: T;
+  default: T;
+  dirty: boolean;
+  constructor(context: Context);
+  get(): T;
+  set(value: T): void;
+  getDefault(): T;
+  setDefault(): void;
+}
+declare class ClearColor extends BaseValue<Color> {
+  getDefault(): Color;
+  set(v: Color): void;
+}
+declare class ClearDepth extends BaseValue<number> {
+  getDefault(): number;
+  set(v: number): void;
+}
+declare class ClearStencil extends BaseValue<number> {
+  getDefault(): number;
+  set(v: number): void;
+}
+declare class ColorMask extends BaseValue<ColorMaskType> {
+  getDefault(): ColorMaskType;
+  set(v: ColorMaskType): void;
+}
+declare class DepthMask extends BaseValue<DepthMaskType> {
+  getDefault(): DepthMaskType;
+  set(v: DepthMaskType): void;
+}
+declare class StencilMask extends BaseValue<number> {
+  getDefault(): number;
+  set(v: number): void;
+}
+declare class StencilFunc extends BaseValue<StencilFuncType> {
+  getDefault(): StencilFuncType;
+  set(v: StencilFuncType): void;
+}
+declare class StencilOp extends BaseValue<StencilOpType> {
+  getDefault(): StencilOpType;
+  set(v: StencilOpType): void;
+}
+declare class StencilTest extends BaseValue<boolean> {
+  getDefault(): boolean;
+  set(v: boolean): void;
+}
+declare class DepthRange extends BaseValue<DepthRangeType> {
+  getDefault(): DepthRangeType;
+  set(v: DepthRangeType): void;
+}
+declare class DepthTest extends BaseValue<boolean> {
+  getDefault(): boolean;
+  set(v: boolean): void;
+}
+declare class DepthFunc extends BaseValue<DepthFuncType> {
+  getDefault(): DepthFuncType;
+  set(v: DepthFuncType): void;
+}
+declare class Blend extends BaseValue<boolean> {
+  getDefault(): boolean;
+  set(v: boolean): void;
+}
+declare class BlendFunc extends BaseValue<BlendFuncType> {
+  getDefault(): BlendFuncType;
+  set(v: BlendFuncType): void;
+}
+declare class BlendColor extends BaseValue<Color> {
+  getDefault(): Color;
+  set(v: Color): void;
+}
+declare class BlendEquation extends BaseValue<BlendEquationType> {
+  getDefault(): BlendEquationType;
+  set(v: BlendEquationType): void;
+}
+declare class CullFace extends BaseValue<boolean> {
+  getDefault(): boolean;
+  set(v: boolean): void;
+}
+declare class CullFaceSide extends BaseValue<CullFaceModeType> {
+  getDefault(): CullFaceModeType;
+  set(v: CullFaceModeType): void;
+}
+declare class FrontFace extends BaseValue<FrontFaceType> {
+  getDefault(): FrontFaceType;
+  set(v: FrontFaceType): void;
+}
+declare class ProgramValue extends BaseValue<WebGLProgram> {
+  getDefault(): WebGLProgram;
+  set(v?: WebGLProgram | null): void;
+}
+declare class ActiveTextureUnit extends BaseValue<TextureUnitType> {
+  getDefault(): TextureUnitType;
+  set(v: TextureUnitType): void;
+}
+declare class Viewport extends BaseValue<ViewportType> {
+  getDefault(): ViewportType;
+  set(v: ViewportType): void;
+}
+declare class BindFramebuffer extends BaseValue<WebGLFramebuffer> {
+  getDefault(): WebGLFramebuffer;
+  set(v?: WebGLFramebuffer | null): void;
+}
+declare class BindRenderbuffer extends BaseValue<WebGLRenderbuffer> {
+  getDefault(): WebGLRenderbuffer;
+  set(v?: WebGLRenderbuffer | null): void;
+}
+declare class BindTexture extends BaseValue<WebGLTexture> {
+  getDefault(): WebGLTexture;
+  set(v?: WebGLTexture | null): void;
+}
+declare class BindVertexBuffer extends BaseValue<WebGLBuffer> {
+  getDefault(): WebGLBuffer;
+  set(v?: WebGLBuffer | null): void;
+}
+declare class BindElementBuffer extends BaseValue<WebGLBuffer> {
+  getDefault(): WebGLBuffer;
+  set(v?: WebGLBuffer | null): void;
+}
+declare class BindVertexArray extends BaseValue<WebGLVertexArrayObject | null> {
+  getDefault(): WebGLVertexArrayObject | null;
+  set(v: WebGLVertexArrayObject | null): void;
+}
+declare class PixelStoreUnpack extends BaseValue<number> {
+  getDefault(): number;
+  set(v: number): void;
+}
+declare class PixelStoreUnpackPremultiplyAlpha extends BaseValue<boolean> {
+  getDefault(): boolean;
+  set(v: boolean): void;
+}
+declare class PixelStoreUnpackFlipY extends BaseValue<boolean> {
+  getDefault(): boolean;
+  set(v: boolean): void;
+}
+declare class FramebufferAttachment<T> extends BaseValue<T> {
+  parent: WebGLFramebuffer;
+  context: Context;
+  constructor(context: Context, parent: WebGLFramebuffer);
+  getDefault(): T;
+}
+declare class ColorAttachment extends FramebufferAttachment<WebGLTexture> {
+  setDirty(): void;
+  set(v?: WebGLTexture | null): void;
+}
+declare class DepthAttachment extends FramebufferAttachment<WebGLRenderbuffer> {
+  set(v?: WebGLRenderbuffer | null): void;
+}
+/**
+ * @internal
+ * A framebuffer holder object
+ */
+declare class Framebuffer {
+  context: Context;
+  width: number;
+  height: number;
+  framebuffer: WebGLFramebuffer;
+  colorAttachment: ColorAttachment;
+  depthAttachment: DepthAttachment;
+  constructor(context: Context, width: number, height: number, hasDepth: boolean, hasStencil: boolean);
+  destroy(): void;
+}
+/**
+ * A style layer that defines a heatmap
+ */
+declare class HeatmapStyleLayer extends StyleLayer {
+  heatmapFbos: Map<string, Framebuffer>;
+  colorRamp: RGBAImage;
+  colorRampTexture: Texture;
+  _transitionablePaint: Transitionable<HeatmapPaintProps>;
+  _transitioningPaint: Transitioning<HeatmapPaintProps>;
+  paint: PossiblyEvaluated<HeatmapPaintProps, HeatmapPaintPropsPossiblyEvaluated>;
+  createBucket(options: any): HeatmapBucket;
+  constructor(layer: LayerSpecification, globalState: Record<string, any>);
+  _handleSpecialPaintPropertyUpdate(name: string): void;
+  _updateColorRamp(): void;
+  resize(): void;
+  queryRadius(bucket: Bucket): number;
+  queryIntersectsFeature({ queryGeometry, feature, featureState, geometry, projectedCamera, pixelsToTileUnits, unwrappedTileID, getElevation }: QueryIntersectsFeatureParams): boolean;
+  hasOffscreenPass(): boolean;
+}
+type SerializedGrid = {
+  buffer: ArrayBuffer;
+};
+declare class TransferableGridIndex {
+  cells: number[][];
+  arrayBuffer: ArrayBuffer;
+  d: number;
+  keys: number[];
+  bboxes: number[];
+  n: number;
+  extent: number;
+  padding: number;
+  scale: any;
+  uid: number;
+  min: number;
+  max: number;
+  constructor(extent: number | ArrayBuffer, n?: number, padding?: number);
+  insert(key: number, x1: number, y1: number, x2: number, y2: number): void;
+  _insertReadonly(): void;
+  _insertCell(x1: number, y1: number, x2: number, y2: number, cellIndex: number, uid: number): void;
+  query(x1: number, y1: number, x2: number, y2: number, intersectionTest?: (x1: number, y1: number, x2: number, y2: number) => boolean): number[];
+  _queryCell(x1: number, y1: number, x2: number, y2: number, cellIndex: number, result: number[], seenUids: Record<number, boolean>, intersectionTest: (x1: number, y1: number, x2: number, y2: number) => boolean): void;
+  _forEachCell(x1: number, y1: number, x2: number, y2: number, fn: Function, arg1: unknown, arg2: unknown, intersectionTest?: (x1: number, y1: number, x2: number, y2: number) => boolean): void;
+  _convertFromCellCoord(x: number): number;
+  _convertToCellCoord(x: number): number;
+  toArrayBuffer(): ArrayBuffer;
+  static serialize(grid: TransferableGridIndex, transferables?: Transferable[]): SerializedGrid;
+  static deserialize(serialized: SerializedGrid): TransferableGridIndex;
+}
+declare class DictionaryCoder {
+  _stringToNumber: {
+    [_: string]: number;
+  };
+  _numberToString: string[];
+  constructor(strings: string[]);
+  encode(string: string): number;
+  decode(n: number): string;
 }
 /**
  * Some metices related to a glyph
@@ -2344,25 +2594,16 @@ type StyleImageData = {
   spriteData?: SpriteOnDemandStyleImage;
 };
 /**
- * Enumeration of possible values for StyleImageMetadata.textFitWidth and textFitHeight.
+ * Possible values for StyleImageMetadata.textFitWidth and textFitHeight.
+ *
+ * - `stretchOrShrink`: The image will be resized on the specified axis to tightly fit the content rectangle to target text.
+ *   This is the same as not being defined.
+ * - `stretchOnly`: The image will be resized on the specified axis to fit the content rectangle to the target text, but will not
+ *   fall below the aspect ratio of the original content rectangle if the other axis is set to proportional.
+ * - `proportional`: The image will be resized on the specified axis to fit the content rectangle to the target text and
+ *   will resize the other axis to maintain the aspect ratio of the content rectangle.
  */
-declare const enum TextFit {
-  /**
-   * The image will be resized on the specified axis to tightly fit the content rectangle to target text.
-   * This is the same as not being defined.
-   */
-  stretchOrShrink = "stretchOrShrink",
-  /**
-   * The image will be resized on the specified axis to fit the content rectangle to the target text, but will not
-   * fall below the aspect ratio of the original content rectangle if the other axis is set to proportional.
-   */
-  stretchOnly = "stretchOnly",
-  /**
-   * The image will be resized on the specified axis to fit the content rectangle to the target text and
-   * will resize the other axis to maintain the aspect ratio of the content rectangle.
-   */
-  proportional = "proportional"
-}
+type TextFit = "stretchOrShrink" | "stretchOnly" | "proportional";
 /**
  * The style's image metadata
  */
@@ -2926,219 +3167,435 @@ interface WorkerSource {
    */
   removeSource?: (params: RemoveSourceParams) => Promise<void>;
 }
-type BlendFuncConstant = WebGLRenderingContextBase["ZERO"] | WebGLRenderingContextBase["ONE"] | WebGLRenderingContextBase["SRC_COLOR"] | WebGLRenderingContextBase["ONE_MINUS_SRC_COLOR"] | WebGLRenderingContextBase["DST_COLOR"] | WebGLRenderingContextBase["ONE_MINUS_DST_COLOR"] | WebGLRenderingContextBase["SRC_ALPHA"] | WebGLRenderingContextBase["ONE_MINUS_SRC_ALPHA"] | WebGLRenderingContextBase["DST_ALPHA"] | WebGLRenderingContextBase["ONE_MINUS_DST_ALPHA"] | WebGLRenderingContextBase["CONSTANT_COLOR"] | WebGLRenderingContextBase["ONE_MINUS_CONSTANT_COLOR"] | WebGLRenderingContextBase["CONSTANT_ALPHA"] | WebGLRenderingContextBase["ONE_MINUS_CONSTANT_ALPHA"] | WebGLRenderingContextBase["BLEND_COLOR"];
-type BlendFuncType = [BlendFuncConstant, BlendFuncConstant];
-type BlendEquationType = WebGLRenderingContextBase["FUNC_ADD"] | WebGLRenderingContextBase["FUNC_SUBTRACT"] | WebGLRenderingContextBase["FUNC_REVERSE_SUBTRACT"];
-type ColorMaskType = [boolean, boolean, boolean, boolean];
-type CompareFuncType = WebGLRenderingContextBase["NEVER"] | WebGLRenderingContextBase["LESS"] | WebGLRenderingContextBase["EQUAL"] | WebGLRenderingContextBase["LEQUAL"] | WebGLRenderingContextBase["GREATER"] | WebGLRenderingContextBase["NOTEQUAL"] | WebGLRenderingContextBase["GEQUAL"] | WebGLRenderingContextBase["ALWAYS"];
-type DepthMaskType = boolean;
-type DepthRangeType = [number, number];
-type DepthFuncType = CompareFuncType;
-type StencilFuncType = {
-  func: CompareFuncType;
-  ref: number;
-  mask: number;
-};
-type StencilOpConstant = WebGLRenderingContextBase["KEEP"] | WebGLRenderingContextBase["ZERO"] | WebGLRenderingContextBase["REPLACE"] | WebGLRenderingContextBase["INCR"] | WebGLRenderingContextBase["INCR_WRAP"] | WebGLRenderingContextBase["DECR"] | WebGLRenderingContextBase["DECR_WRAP"] | WebGLRenderingContextBase["INVERT"];
-type StencilOpType = [StencilOpConstant, StencilOpConstant, StencilOpConstant];
-type TextureUnitType = number;
-type ViewportType = [number, number, number, number];
-type StencilTestGL = {
-  func: WebGLRenderingContextBase["NEVER"];
-  mask: 0;
-} | {
-  func: WebGLRenderingContextBase["LESS"];
-  mask: number;
-} | {
-  func: WebGLRenderingContextBase["EQUAL"];
-  mask: number;
-} | {
-  func: WebGLRenderingContextBase["LEQUAL"];
-  mask: number;
-} | {
-  func: WebGLRenderingContextBase["GREATER"];
-  mask: number;
-} | {
-  func: WebGLRenderingContextBase["NOTEQUAL"];
-  mask: number;
-} | {
-  func: WebGLRenderingContextBase["GEQUAL"];
-  mask: number;
-} | {
-  func: WebGLRenderingContextBase["ALWAYS"];
-  mask: 0;
-};
-type CullFaceModeType = WebGLRenderingContextBase["FRONT"] | WebGLRenderingContextBase["BACK"] | WebGLRenderingContextBase["FRONT_AND_BACK"];
-type FrontFaceType = WebGLRenderingContextBase["CW"] | WebGLRenderingContextBase["CCW"];
-interface IValue<T> {
-  current: T;
-  default: T;
-  dirty: boolean;
-  get(): T;
-  setDefault(): void;
-  set(value: T): void;
-}
-declare class BaseValue<T> implements IValue<T> {
-  gl: WebGL2RenderingContext;
-  current: T;
-  default: T;
-  dirty: boolean;
-  constructor(context: Context);
-  get(): T;
-  set(value: T): void;
-  getDefault(): T;
-  setDefault(): void;
-}
-declare class ClearColor extends BaseValue<Color> {
-  getDefault(): Color;
-  set(v: Color): void;
-}
-declare class ClearDepth extends BaseValue<number> {
-  getDefault(): number;
-  set(v: number): void;
-}
-declare class ClearStencil extends BaseValue<number> {
-  getDefault(): number;
-  set(v: number): void;
-}
-declare class ColorMask extends BaseValue<ColorMaskType> {
-  getDefault(): ColorMaskType;
-  set(v: ColorMaskType): void;
-}
-declare class DepthMask extends BaseValue<DepthMaskType> {
-  getDefault(): DepthMaskType;
-  set(v: DepthMaskType): void;
-}
-declare class StencilMask extends BaseValue<number> {
-  getDefault(): number;
-  set(v: number): void;
-}
-declare class StencilFunc extends BaseValue<StencilFuncType> {
-  getDefault(): StencilFuncType;
-  set(v: StencilFuncType): void;
-}
-declare class StencilOp extends BaseValue<StencilOpType> {
-  getDefault(): StencilOpType;
-  set(v: StencilOpType): void;
-}
-declare class StencilTest extends BaseValue<boolean> {
-  getDefault(): boolean;
-  set(v: boolean): void;
-}
-declare class DepthRange extends BaseValue<DepthRangeType> {
-  getDefault(): DepthRangeType;
-  set(v: DepthRangeType): void;
-}
-declare class DepthTest extends BaseValue<boolean> {
-  getDefault(): boolean;
-  set(v: boolean): void;
-}
-declare class DepthFunc extends BaseValue<DepthFuncType> {
-  getDefault(): DepthFuncType;
-  set(v: DepthFuncType): void;
-}
-declare class Blend extends BaseValue<boolean> {
-  getDefault(): boolean;
-  set(v: boolean): void;
-}
-declare class BlendFunc extends BaseValue<BlendFuncType> {
-  getDefault(): BlendFuncType;
-  set(v: BlendFuncType): void;
-}
-declare class BlendColor extends BaseValue<Color> {
-  getDefault(): Color;
-  set(v: Color): void;
-}
-declare class BlendEquation extends BaseValue<BlendEquationType> {
-  getDefault(): BlendEquationType;
-  set(v: BlendEquationType): void;
-}
-declare class CullFace extends BaseValue<boolean> {
-  getDefault(): boolean;
-  set(v: boolean): void;
-}
-declare class CullFaceSide extends BaseValue<CullFaceModeType> {
-  getDefault(): CullFaceModeType;
-  set(v: CullFaceModeType): void;
-}
-declare class FrontFace extends BaseValue<FrontFaceType> {
-  getDefault(): FrontFaceType;
-  set(v: FrontFaceType): void;
-}
-declare class ProgramValue extends BaseValue<WebGLProgram> {
-  getDefault(): WebGLProgram;
-  set(v?: WebGLProgram | null): void;
-}
-declare class ActiveTextureUnit extends BaseValue<TextureUnitType> {
-  getDefault(): TextureUnitType;
-  set(v: TextureUnitType): void;
-}
-declare class Viewport extends BaseValue<ViewportType> {
-  getDefault(): ViewportType;
-  set(v: ViewportType): void;
-}
-declare class BindFramebuffer extends BaseValue<WebGLFramebuffer> {
-  getDefault(): WebGLFramebuffer;
-  set(v?: WebGLFramebuffer | null): void;
-}
-declare class BindRenderbuffer extends BaseValue<WebGLRenderbuffer> {
-  getDefault(): WebGLRenderbuffer;
-  set(v?: WebGLRenderbuffer | null): void;
-}
-declare class BindTexture extends BaseValue<WebGLTexture> {
-  getDefault(): WebGLTexture;
-  set(v?: WebGLTexture | null): void;
-}
-declare class BindVertexBuffer extends BaseValue<WebGLBuffer> {
-  getDefault(): WebGLBuffer;
-  set(v?: WebGLBuffer | null): void;
-}
-declare class BindElementBuffer extends BaseValue<WebGLBuffer> {
-  getDefault(): WebGLBuffer;
-  set(v?: WebGLBuffer | null): void;
-}
-declare class BindVertexArray extends BaseValue<WebGLVertexArrayObject | null> {
-  getDefault(): WebGLVertexArrayObject | null;
-  set(v: WebGLVertexArrayObject | null): void;
-}
-declare class PixelStoreUnpack extends BaseValue<number> {
-  getDefault(): number;
-  set(v: number): void;
-}
-declare class PixelStoreUnpackPremultiplyAlpha extends BaseValue<boolean> {
-  getDefault(): boolean;
-  set(v: boolean): void;
-}
-declare class PixelStoreUnpackFlipY extends BaseValue<boolean> {
-  getDefault(): boolean;
-  set(v: boolean): void;
-}
-declare class FramebufferAttachment<T> extends BaseValue<T> {
-  parent: WebGLFramebuffer;
-  context: Context;
-  constructor(context: Context, parent: WebGLFramebuffer);
-  getDefault(): T;
-}
-declare class ColorAttachment extends FramebufferAttachment<WebGLTexture> {
-  setDirty(): void;
-  set(v?: WebGLTexture | null): void;
-}
-declare class DepthAttachment extends FramebufferAttachment<WebGLRenderbuffer> {
-  set(v?: WebGLRenderbuffer | null): void;
+/**
+ * An `EdgeInset` object represents screen space padding applied to the edges of the viewport.
+ * This shifts the apparent center or the vanishing point of the map. This is useful for adding floating UI elements
+ * on top of the map and having the vanishing point shift as UI elements resize.
+ *
+ * @group Geography and Geometry
+ */
+export declare class EdgeInsets {
+  /**
+   * @defaultValue 0
+   */
+  top: number;
+  /**
+   * @defaultValue 0
+   */
+  bottom: number;
+  /**
+   * @defaultValue 0
+   */
+  left: number;
+  /**
+   * @defaultValue 0
+   */
+  right: number;
+  constructor(top?: number, bottom?: number, left?: number, right?: number);
+  /**
+   * Interpolates the inset in-place.
+   * This maintains the current inset value for any inset not present in `target`.
+   * @param start - interpolation start
+   * @param target - interpolation target
+   * @param t - interpolation step/weight
+   * @returns the insets
+   */
+  interpolate(start: PaddingOptions | EdgeInsets, target: PaddingOptions, t: number): this;
+  /**
+   * Utility method that computes the new apparent center or vanishing point after applying insets.
+   * This is in pixels and with the top left being (0.0) and +y being downwards.
+   *
+   * @param width - the width
+   * @param height - the height
+   * @returns the point
+   */
+  getCenter(width: number, height: number): Point$1;
+  equals(other: PaddingOptions): boolean;
+  clone(): EdgeInsets;
+  /**
+   * Returns the current state as json, useful when you want to have a
+   * read-only representation of the inset.
+   *
+   * @returns state as json
+   */
+  toJSON(): Complete<PaddingOptions>;
 }
 /**
- * @internal
- * A framebuffer holder object
+ * Options for setting padding on calls to methods such as {@link Map.fitBounds}, {@link Map.fitScreenCoordinates}, and {@link Map.setPadding}. Adjust these options to set the amount of padding in pixels added to the edges of the canvas. Set a uniform padding on all edges or individual values for each edge. All properties of this object must be
+ * non-negative integers.
+ *
+ * @group Geography and Geometry
+ *
+ * @example
+ * ```ts
+ * let bbox = [[-79, 43], [-73, 45]];
+ * map.fitBounds(bbox, {
+ *   padding: {top: 10, bottom:25, left: 15, right: 5}
+ * });
+ * ```
+ *
+ * @example
+ * ```ts
+ * let bbox = [[-79, 43], [-73, 45]];
+ * map.fitBounds(bbox, {
+ *   padding: 20
+ * });
+ * ```
+ * @see [Fit to the bounds of a LineString](https://maplibre.org/maplibre-gl-js/docs/examples/zoomto-linestring/)
+ * @see [Fit a map to a bounding box](https://maplibre.org/maplibre-gl-js/docs/examples/fitbounds/)
  */
-declare class Framebuffer {
-  context: Context;
-  width: number;
-  height: number;
-  framebuffer: WebGLFramebuffer;
-  colorAttachment: ColorAttachment;
-  depthAttachment: DepthAttachment;
-  constructor(context: Context, width: number, height: number, hasDepth: boolean, hasStencil: boolean);
-  destroy(): void;
+type PaddingOptions = RequireAtLeastOne<{
+  /**
+   * Padding in pixels from the top of the map canvas.
+   */
+  top: number;
+  /**
+   * Padding in pixels from the bottom of the map canvas.
+   */
+  bottom: number;
+  /**
+   * Padding in pixels from the left of the map canvas.
+   */
+  right: number;
+  /**
+   * Padding in pixels from the right of the map canvas.
+   */
+  left: number;
+}>;
+/**
+ * The callback defining how the camera constrains the viewport's lnglat and zoom to respect the longitude and latitude bounds.
+ * @see [Customize the map transform constrain](https://maplibre.org/maplibre-gl-js/docs/examples/customize-the-map-transform-constrain/)
+ */
+type TransformConstrainFunction = (lngLat: LngLat, zoom: number) => {
+  center: LngLat;
+  zoom: number;
+};
+/**
+ * @internal
+ * The depth range of a projection matrix, from the near to the far clipping plane.
+ */
+type NearFarZ = {
+  readonly nearZ: number;
+  readonly farZ: number;
+};
+/**
+ * A [Point](https://github.com/mapbox/point-geometry) or an array of two numbers representing `x` and `y` screen coordinates in pixels.
+ *
+ * @group Geography and Geometry
+ *
+ * @example
+ * ```ts
+ * let p1 = new Point(-77, 38); // a PointLike which is a Point
+ * let p2 = [-77, 38]; // a PointLike which is an array of two numbers
+ * ```
+ */
+type PointLike = Point$1 | [number, number];
+/**
+ * Options common to {@link Map.jumpTo}, {@link Map.easeTo}, and {@link Map.flyTo}, controlling the desired location,
+ * zoom, bearing, pitch, and roll of the camera. All properties are optional, and when a property is omitted, the current
+ * camera value for that property will remain unchanged.
+ *
+ * @example
+ * Set the map's initial perspective with CameraOptions
+ * ```ts
+ * let map = new Map({
+ *   container: 'map',
+ *   style: 'https://demotiles.maplibre.org/style.json',
+ *   center: [-73.5804, 45.53483],
+ *   pitch: 60,
+ *   bearing: -60,
+ *   zoom: 10
+ * });
+ * ```
+ * @see [Set pitch and bearing](https://maplibre.org/maplibre-gl-js/docs/examples/set-pitch-and-bearing/)
+ * @see [Jump to a series of locations](https://maplibre.org/maplibre-gl-js/docs/examples/jump-to-a-series-of-locations/)
+ * @see [Fly to a location](https://maplibre.org/maplibre-gl-js/docs/examples/fly-to-a-location/)
+ * @see [Display buildings in 3D](https://maplibre.org/maplibre-gl-js/docs/examples/display-buildings-in-3d/)
+ */
+type CameraOptions = CenterZoomBearing & {
+  /**
+   * The desired pitch in degrees. The pitch is the angle towards the horizon
+   * measured in degrees with a range between 0 and 60 degrees. For example, pitch: 0 provides the appearance
+   * of looking straight down at the map, while pitch: 60 tilts the user's perspective towards the horizon.
+   * Increasing the pitch value is often used to display 3D objects.
+   */
+  pitch?: number;
+  /**
+   * The desired roll in degrees. The roll is the angle about the camera boresight.
+   */
+  roll?: number;
+  /**
+   * The elevation of the center point in meters above sea level.
+   */
+  elevation?: number;
+};
+/**
+ * Holds center, zoom and bearing properties
+ */
+type CenterZoomBearing = {
+  /**
+   * The desired center.
+   */
+  center?: LngLatLike;
+  /**
+   * The desired mercator zoom level.
+   */
+  zoom?: number;
+  /**
+   * The desired bearing in degrees. The bearing is the compass direction that
+   * is "up". For example, `bearing: 90` orients the map so that east is up.
+   */
+  bearing?: number;
+};
+/**
+ * A options object for the {@link Map.cameraForBounds} method
+ */
+type CameraForBoundsOptions = CameraOptions & {
+  /**
+   * The amount of padding in pixels to add to the given bounds, on top of the map's current padding.
+   */
+  padding?: number | PaddingOptions;
+  /**
+   * If `true`, `padding` replaces the map's current padding instead of adding to it, and is returned with the result.
+   * This will become the default in version 7.
+   * @defaultValue false
+   */
+  absolutePadding?: boolean;
+  /**
+   * The center of the given bounds relative to the map's center, measured in pixels.
+   * @defaultValue [0, 0]
+   */
+  offset?: PointLike;
+  /**
+   * The maximum zoom level to allow when the camera would transition to the specified bounds.
+   */
+  maxZoom?: number;
+};
+/**
+ * @internal
+ * The state of a camera: where it is, how it looks, the viewport and the limits it keeps to, as immutable plain data.
+ * A change to a camera replaces its state instead of writing into it, so a state that was handed out keeps describing
+ * the camera it was taken from, and can be kept, compared by reference and handed to another camera as it is.
+ *
+ * It holds only what a change sets. What follows from it is {@link ProjectedCamera}: the values every projection derives
+ * from it the same way, see {@link CameraMetrics}, and the projection's own matrices.
+ */
+type CameraViewState = {
+  readonly tileSize: number;
+  readonly width: number;
+  readonly height: number;
+  readonly center: LngLat;
+  /**
+   * Elevation at the center, in meters above sea level.
+   */
+  readonly elevation: number;
+  readonly zoom: number;
+  readonly bearingInRadians: number;
+  readonly pitchInRadians: number;
+  readonly rollInRadians: number;
+  /**
+   * Vertical field of view in radians.
+   */
+  readonly fovInRadians: number;
+  readonly padding: Readonly<Required<PaddingOptions>>;
+  readonly minZoom: number;
+  readonly maxZoom: number;
+  readonly minPitch: number;
+  readonly maxPitch: number;
+  readonly lngRange: [number, number] | null;
+  readonly latRange: [number, number];
+  readonly renderWorldCopies: boolean;
+  /**
+   * The lowest elevation of the terrain tile under the center, which the near and far planes take in.
+   */
+  readonly minElevationForCurrentTile: number;
+  /**
+   * The depth range to use instead of the one each projection computes, or null.
+   */
+  readonly nearFarZOverride: NearFarZ | null;
+  /**
+   * Whether the camera was never deliberately positioned, in which case a loading style may apply its own camera.
+   * Cleared by the changes that move the camera, but not by ones that only snap it into a valid range.
+   */
+  readonly unmodified: boolean;
+};
+/**
+ * @internal
+ * A camera seen through a projection: its {@link CameraMetrics} and the matrices that take world coordinates to the
+ * screen and back. Drawing, symbol placement, tile selection and feature queries read it, through a projection's
+ * {@link CameraMath}, which takes the world mapping alongside it wherever it turns lng/lat into world coordinates.
+ *
+ * It holds values only, and nothing writes them: {@link projectCamera} computes a new one for each new {@link CameraViewState},
+ * so one taken for a frame keeps describing that frame. `projection` tells the three kinds apart.
+ */
+type ProjectedCamera = MercatorProjectedCamera | VerticalPerspectiveProjectedCamera | GlobeProjectedCamera;
+/**
+ * @internal
+ * A {@link CameraViewState} together with the values that follow from it the same way in every projection: the scale
+ * and size of the world at its zoom, its angles in degrees, the screen point it looks at, and the matrices between
+ * screen pixels and clip space. Reading these needs no projection matrices, so it is cheaper than a
+ * {@link ProjectedCamera}, which includes them; see {@link createCameraMetrics}.
+ */
+type CameraMetrics = CameraViewState & {
+  /** The zoom level of the tiles drawn at this zoom: the zoom rounded down, and never below 0. */
+  readonly tileZoom: number;
+  /** How many times larger the world is than at zoom 0: `2 ^ zoom`. */
+  readonly scale: number;
+  /** The width of the world in pixels at this zoom: `tileSize * scale`. */
+  readonly worldSize: number;
+  /** How many world pixels a meter of altitude is at the center. */
+  readonly pixelsPerMeter: number;
+  /** The distance from the camera to the center, in pixels; undefined while the camera has no size. */
+  readonly cameraToCenterDistance: number;
+  /** Turns a screen offset by the bearing. */
+  readonly rotationMatrix: mat2;
+  /** How much of clip space one pixel is, in x and y; undefined while the camera has no size. */
+  readonly pixelsToGLUnits: [number, number];
+  /** From screen pixels to clip space; undefined while the camera has no size. */
+  readonly pixelsToClipSpaceMatrix: mat4;
+  /** From clip space to screen pixels; undefined while the camera has no size. */
+  readonly clipSpaceToPixelsMatrix: mat4;
+  /** The pitch in degrees, see {@link CameraViewState.pitchInRadians}. */
+  readonly pitch: number;
+  /** The bearing in degrees, see {@link CameraViewState.bearingInRadians}. */
+  readonly bearing: number;
+  /** The roll in degrees, see {@link CameraViewState.rollInRadians}. */
+  readonly roll: number;
+  /** The vertical field of view in degrees, see {@link CameraViewState.fovInRadians}. */
+  readonly fov: number;
+  /** The screen point the camera looks at: the middle of the area inside the padding. */
+  readonly centerPoint: Point$1;
+};
+/** The values every kind of {@link ProjectedCamera} has. */
+type ProjectedCameraFields = CameraMetrics & {
+  /** The distance from the camera to its near clipping plane, in the projection's units. */
+  readonly nearZ: number;
+  /** The distance from the camera to its far clipping plane, in the projection's units. */
+  readonly farZ: number;
+  /** From camera space to clip space. */
+  readonly projectionMatrix: mat4;
+  /** From the projection's world space to clip space: world pixels on mercator, the unit sphere on the globe. */
+  readonly modelViewProjectionMatrix: mat4;
+  /** From clip space to camera space. */
+  readonly inverseProjectionMatrix: mat4;
+  /** The camera's position in the projection's world space. */
+  readonly cameraPosition: vec3;
+  /** The plane that clips the far side of the globe, or null on mercator. */
+  readonly clippingPlane: vec4 | null;
+};
+/** @internal A {@link ProjectedCamera} on mercator, or on a registered planar CRS. */
+type MercatorProjectedCamera = ProjectedCameraFields & {
+  readonly projection: "mercator";
+  /** From mercator coordinates, 0..1 from the northwest corner, to clip space. */
+  readonly mercatorMatrix: mat4;
+  /** From clip space to world pixels. */
+  readonly inverseModelViewProjectionMatrix: mat4;
+  /** The model view projection matrix moved onto the pixel grid, so raster tiles draw sharp. */
+  readonly alignedModelViewProjectionMatrix: mat4;
+  /** From world pixels on the ground to screen pixels. */
+  readonly pixelMatrix: mat4;
+  /** From world pixels at an elevation to screen pixels. */
+  readonly pixelMatrix3D: mat4;
+  /** From screen pixels to world pixels on the ground. */
+  readonly pixelMatrixInverse: mat4;
+  /** The model view projection matrix with its near plane at the center, for the depth of the fog. */
+  readonly fogMatrix: mat4;
+};
+/** @internal A {@link ProjectedCamera} on the vertical perspective: a globe seen from a point in space. */
+type VerticalPerspectiveProjectedCamera = ProjectedCameraFields & {
+  readonly projection: "vertical-perspective";
+  /** The model view projection matrix as 32 bit floats, which the shaders take. */
+  readonly modelViewProjectionMatrix32f: Mat4f32;
+  /** From clip space to the unit sphere's space. */
+  readonly inverseModelViewProjectionMatrix: mat4;
+  readonly clippingPlane: vec4;
+  /** The camera's view volume in the unit sphere's space, which tile selection tests tiles against. */
+  readonly frustum: Frustum;
+};
+/**
+ * @internal
+ * A {@link ProjectedCamera} on the globe, which draws with the vertical perspective at low zoom and turns into
+ * mercator as it zooms in. It holds the camera projected both ways; its own matrices are those of the one it draws
+ * with, the vertical perspective while `globeness` is above 0.
+ */
+type GlobeProjectedCamera = ProjectedCameraFields & {
+  readonly projection: "globe";
+  /** How far the globe has turned from mercator, at 0, into the vertical perspective, at 1. */
+  readonly globeness: number;
+  readonly mercator: MercatorProjectedCamera;
+  readonly verticalPerspective: VerticalPerspectiveProjectedCamera;
+};
+type QueryParameters = {
+  scale: number;
+  projectedCamera: ProjectedCamera;
+  /** The world mapping of the projection the camera was projected with, which filters on geometry read. */
+  worldCoordinateHelper: WorldCoordinateHelper;
+  tileSize: number;
+  queryGeometry: Point$1[];
+  cameraQueryGeometry: Point$1[];
+  queryPadding: number;
+  getElevation: GetElevation | undefined;
+  params: {
+    filter?: FilterSpecification;
+    layers?: Set<string> | null;
+    availableImages?: string[];
+    globalState?: Record<string, any>;
+  };
+};
+type QueryResults = {
+  [_: string]: QueryResultsItem[];
+};
+type QueryResultsItem = {
+  featureIndex: number;
+  feature: GeoJSONFeature;
+  intersectionZ?: boolean | number;
+};
+/**
+ * An in memory index class to allow fast interaction with features
+ */
+declare class FeatureIndex {
+  tileID: OverscaledTileID;
+  x: number;
+  y: number;
+  z: number;
+  grid: TransferableGridIndex;
+  grid3D: TransferableGridIndex;
+  featureIndexArray: FeatureIndexArray;
+  promoteId?: PromoteIdSpecification;
+  encoding: TileEncoding;
+  rawTileData: ArrayBuffer;
+  bucketLayerIDs: string[][];
+  vtLayers: {
+    [_: string]: VectorTileLayerLike;
+  };
+  sourceLayerCoder: DictionaryCoder;
+  constructor(tileID: OverscaledTileID, promoteId?: PromoteIdSpecification | null);
+  insert(feature: VectorTileFeatureLike, geometry: Point$1[][], featureIndex: number, sourceLayerIndex: number, bucketIndex: number, is3D?: boolean): void;
+  loadVTLayers(): {
+    [_: string]: VectorTileLayerLike;
+  };
+  query(args: QueryParameters, styleLayers: {
+    [_: string]: StyleLayer;
+  }, serializedLayers: {
+    [_: string]: any;
+  }, sourceFeatureState: SourceFeatureState): QueryResults;
+  loadMatchingFeature(result: QueryResults, bucketIndex: number, sourceLayerIndex: number, featureIndex: number, filter: FeatureFilter, filterLayerIDs: Set<string> | undefined, availableImages: string[], styleLayers: {
+    [_: string]: StyleLayer;
+  }, serializedLayers: {
+    [_: string]: any;
+  }, worldCoordinateHelper: WorldCoordinateHelper, sourceFeatureState?: SourceFeatureState, intersectionTest?: (feature: VectorTileFeatureLike, styleLayer: StyleLayer, featureState: any, id: string | number | void) => boolean | number): void;
+  lookupSymbolFeatures(symbolFeatureIndexes: number[], serializedLayers: {
+    [_: string]: StyleLayer;
+  }, bucketIndex: number, sourceLayerIndex: number, filterParams: {
+    filterSpec: FilterSpecification;
+    globalState: Record<string, any>;
+    worldCoordinateHelper: WorldCoordinateHelper;
+  }, filterLayerIDs: Set<string> | null, availableImages: string[], styleLayers: {
+    [_: string]: StyleLayer;
+  }): QueryResults;
+  hasLayer(id: string): boolean;
+  getId(feature: VectorTileFeatureLike, sourceLayerId: string): string | number;
+  setPromotedId(feature: VectorTileFeatureLike, sourceLayerId: string, id: string | number): void;
 }
 /**
  * @internal
@@ -3704,16 +4161,7 @@ export declare class CanvasSource extends ImageSource {
 /**
  * A type of MapLibre resource.
  */
-declare const enum ResourceType {
-  Glyphs = "Glyphs",
-  Image = "Image",
-  Source = "Source",
-  SpriteImage = "SpriteImage",
-  SpriteJSON = "SpriteJSON",
-  Style = "Style",
-  Tile = "Tile",
-  Unknown = "Unknown"
-}
+type ResourceType = "Glyphs" | "Image" | "Source" | "SpriteImage" | "SpriteJSON" | "Style" | "Tile" | "Unknown";
 /**
  * This function is used to transform a request.
  * It is used just before executing the relevant request.
@@ -3887,364 +4335,6 @@ export declare class VectorTileSource extends Evented<SourceEventType> implement
   unloadTile(tile: Tile): Promise<void>;
   hasTransition(): boolean;
 }
-/**
- * An `EdgeInset` object represents screen space padding applied to the edges of the viewport.
- * This shifts the apparent center or the vanishing point of the map. This is useful for adding floating UI elements
- * on top of the map and having the vanishing point shift as UI elements resize.
- *
- * @group Geography and Geometry
- */
-export declare class EdgeInsets {
-  /**
-   * @defaultValue 0
-   */
-  top: number;
-  /**
-   * @defaultValue 0
-   */
-  bottom: number;
-  /**
-   * @defaultValue 0
-   */
-  left: number;
-  /**
-   * @defaultValue 0
-   */
-  right: number;
-  constructor(top?: number, bottom?: number, left?: number, right?: number);
-  /**
-   * Interpolates the inset in-place.
-   * This maintains the current inset value for any inset not present in `target`.
-   * @param start - interpolation start
-   * @param target - interpolation target
-   * @param t - interpolation step/weight
-   * @returns the insets
-   */
-  interpolate(start: PaddingOptions | EdgeInsets, target: PaddingOptions, t: number): this;
-  /**
-   * Utility method that computes the new apparent center or vanishing point after applying insets.
-   * This is in pixels and with the top left being (0.0) and +y being downwards.
-   *
-   * @param width - the width
-   * @param height - the height
-   * @returns the point
-   */
-  getCenter(width: number, height: number): Point$1;
-  equals(other: PaddingOptions): boolean;
-  clone(): EdgeInsets;
-  /**
-   * Returns the current state as json, useful when you want to have a
-   * read-only representation of the inset.
-   *
-   * @returns state as json
-   */
-  toJSON(): Complete<PaddingOptions>;
-}
-/**
- * Options for setting padding on calls to methods such as {@link Map.fitBounds}, {@link Map.fitScreenCoordinates}, and {@link Map.setPadding}. Adjust these options to set the amount of padding in pixels added to the edges of the canvas. Set a uniform padding on all edges or individual values for each edge. All properties of this object must be
- * non-negative integers.
- *
- * @group Geography and Geometry
- *
- * @example
- * ```ts
- * let bbox = [[-79, 43], [-73, 45]];
- * map.fitBounds(bbox, {
- *   padding: {top: 10, bottom:25, left: 15, right: 5}
- * });
- * ```
- *
- * @example
- * ```ts
- * let bbox = [[-79, 43], [-73, 45]];
- * map.fitBounds(bbox, {
- *   padding: 20
- * });
- * ```
- * @see [Fit to the bounds of a LineString](https://maplibre.org/maplibre-gl-js/docs/examples/zoomto-linestring/)
- * @see [Fit a map to a bounding box](https://maplibre.org/maplibre-gl-js/docs/examples/fitbounds/)
- */
-type PaddingOptions = RequireAtLeastOne<{
-  /**
-   * Padding in pixels from the top of the map canvas.
-   */
-  top: number;
-  /**
-   * Padding in pixels from the bottom of the map canvas.
-   */
-  bottom: number;
-  /**
-   * Padding in pixels from the left of the map canvas.
-   */
-  right: number;
-  /**
-   * Padding in pixels from the right of the map canvas.
-   */
-  left: number;
-}>;
-/**
- * The callback defining how the camera constrains the viewport's lnglat and zoom to respect the longitude and latitude bounds.
- * @see [Customize the map transform constrain](https://maplibre.org/maplibre-gl-js/docs/examples/customize-the-map-transform-constrain/)
- */
-type TransformConstrainFunction = (lngLat: LngLat, zoom: number) => {
-  center: LngLat;
-  zoom: number;
-};
-/**
- * @internal
- * The depth range of a projection matrix, from the near to the far clipping plane.
- */
-type NearFarZ = {
-  readonly nearZ: number;
-  readonly farZ: number;
-};
-/**
- * A [Point](https://github.com/mapbox/point-geometry) or an array of two numbers representing `x` and `y` screen coordinates in pixels.
- *
- * @group Geography and Geometry
- *
- * @example
- * ```ts
- * let p1 = new Point(-77, 38); // a PointLike which is a Point
- * let p2 = [-77, 38]; // a PointLike which is an array of two numbers
- * ```
- */
-type PointLike = Point$1 | [number, number];
-/**
- * Options common to {@link Map.jumpTo}, {@link Map.easeTo}, and {@link Map.flyTo}, controlling the desired location,
- * zoom, bearing, pitch, and roll of the camera. All properties are optional, and when a property is omitted, the current
- * camera value for that property will remain unchanged.
- *
- * @example
- * Set the map's initial perspective with CameraOptions
- * ```ts
- * let map = new Map({
- *   container: 'map',
- *   style: 'https://demotiles.maplibre.org/style.json',
- *   center: [-73.5804, 45.53483],
- *   pitch: 60,
- *   bearing: -60,
- *   zoom: 10
- * });
- * ```
- * @see [Set pitch and bearing](https://maplibre.org/maplibre-gl-js/docs/examples/set-pitch-and-bearing/)
- * @see [Jump to a series of locations](https://maplibre.org/maplibre-gl-js/docs/examples/jump-to-a-series-of-locations/)
- * @see [Fly to a location](https://maplibre.org/maplibre-gl-js/docs/examples/fly-to-a-location/)
- * @see [Display buildings in 3D](https://maplibre.org/maplibre-gl-js/docs/examples/display-buildings-in-3d/)
- */
-type CameraOptions = CenterZoomBearing & {
-  /**
-   * The desired pitch in degrees. The pitch is the angle towards the horizon
-   * measured in degrees with a range between 0 and 60 degrees. For example, pitch: 0 provides the appearance
-   * of looking straight down at the map, while pitch: 60 tilts the user's perspective towards the horizon.
-   * Increasing the pitch value is often used to display 3D objects.
-   */
-  pitch?: number;
-  /**
-   * The desired roll in degrees. The roll is the angle about the camera boresight.
-   */
-  roll?: number;
-  /**
-   * The elevation of the center point in meters above sea level.
-   */
-  elevation?: number;
-};
-/**
- * Holds center, zoom and bearing properties
- */
-type CenterZoomBearing = {
-  /**
-   * The desired center.
-   */
-  center?: LngLatLike;
-  /**
-   * The desired mercator zoom level.
-   */
-  zoom?: number;
-  /**
-   * The desired bearing in degrees. The bearing is the compass direction that
-   * is "up". For example, `bearing: 90` orients the map so that east is up.
-   */
-  bearing?: number;
-};
-/**
- * A options object for the {@link Map.cameraForBounds} method
- */
-type CameraForBoundsOptions = CameraOptions & {
-  /**
-   * The amount of padding in pixels to add to the given bounds, on top of the map's current padding.
-   */
-  padding?: number | PaddingOptions;
-  /**
-   * If `true`, `padding` replaces the map's current padding instead of adding to it, and is returned with the result.
-   * This will become the default in version 7.
-   * @defaultValue false
-   */
-  absolutePadding?: boolean;
-  /**
-   * The center of the given bounds relative to the map's center, measured in pixels.
-   * @defaultValue [0, 0]
-   */
-  offset?: PointLike;
-  /**
-   * The maximum zoom level to allow when the camera would transition to the specified bounds.
-   */
-  maxZoom?: number;
-};
-/**
- * @internal
- * The state of a camera: where it is, how it looks, the viewport and the limits it keeps to, as immutable plain data.
- * A change to a camera replaces its state instead of writing into it, so a state that was handed out keeps describing
- * the camera it was taken from, and can be kept, compared by reference and handed to another camera as it is.
- *
- * It holds only what a change sets. What follows from it is {@link ProjectedCamera}: the values every projection derives
- * from it the same way, see {@link CameraMetrics}, and the projection's own matrices.
- */
-type CameraViewState = {
-  readonly tileSize: number;
-  readonly width: number;
-  readonly height: number;
-  readonly center: LngLat;
-  /**
-   * Elevation at the center, in meters above sea level.
-   */
-  readonly elevation: number;
-  readonly zoom: number;
-  readonly bearingInRadians: number;
-  readonly pitchInRadians: number;
-  readonly rollInRadians: number;
-  /**
-   * Vertical field of view in radians.
-   */
-  readonly fovInRadians: number;
-  readonly padding: Readonly<Required<PaddingOptions>>;
-  readonly minZoom: number;
-  readonly maxZoom: number;
-  readonly minPitch: number;
-  readonly maxPitch: number;
-  readonly lngRange: [number, number] | null;
-  readonly latRange: [number, number];
-  readonly renderWorldCopies: boolean;
-  /**
-   * The lowest elevation of the terrain tile under the center, which the near and far planes take in.
-   */
-  readonly minElevationForCurrentTile: number;
-  /**
-   * The depth range to use instead of the one each projection computes, or null.
-   */
-  readonly nearFarZOverride: NearFarZ | null;
-  /**
-   * Whether the camera was never deliberately positioned, in which case a loading style may apply its own camera.
-   * Cleared by the changes that move the camera, but not by ones that only snap it into a valid range.
-   */
-  readonly unmodified: boolean;
-};
-/**
- * @internal
- * A camera seen through a projection: its {@link CameraMetrics} and the matrices that take world coordinates to the
- * screen and back. Drawing, symbol placement, tile selection and feature queries read it, through a projection's
- * {@link CameraMath}, which takes the world mapping alongside it wherever it turns lng/lat into world coordinates.
- *
- * It holds values only, and nothing writes them: {@link projectCamera} computes a new one for each new {@link CameraViewState},
- * so one taken for a frame keeps describing that frame. `projection` tells the three kinds apart.
- */
-type ProjectedCamera = MercatorProjectedCamera | VerticalPerspectiveProjectedCamera | GlobeProjectedCamera;
-/**
- * @internal
- * A {@link CameraViewState} together with the values that follow from it the same way in every projection: the scale
- * and size of the world at its zoom, its angles in degrees, the screen point it looks at, and the matrices between
- * screen pixels and clip space. Reading these needs no projection matrices, so it is cheaper than a
- * {@link ProjectedCamera}, which includes them; see {@link createCameraMetrics}.
- */
-type CameraMetrics = CameraViewState & {
-  /** The zoom level of the tiles drawn at this zoom: the zoom rounded down, and never below 0. */
-  readonly tileZoom: number;
-  /** How many times larger the world is than at zoom 0: `2 ^ zoom`. */
-  readonly scale: number;
-  /** The width of the world in pixels at this zoom: `tileSize * scale`. */
-  readonly worldSize: number;
-  /** How many world pixels a meter of altitude is at the center. */
-  readonly pixelsPerMeter: number;
-  /** The distance from the camera to the center, in pixels; undefined while the camera has no size. */
-  readonly cameraToCenterDistance: number;
-  /** Turns a screen offset by the bearing. */
-  readonly rotationMatrix: mat2;
-  /** How much of clip space one pixel is, in x and y; undefined while the camera has no size. */
-  readonly pixelsToGLUnits: [number, number];
-  /** From screen pixels to clip space; undefined while the camera has no size. */
-  readonly pixelsToClipSpaceMatrix: mat4;
-  /** From clip space to screen pixels; undefined while the camera has no size. */
-  readonly clipSpaceToPixelsMatrix: mat4;
-  /** The pitch in degrees, see {@link CameraViewState.pitchInRadians}. */
-  readonly pitch: number;
-  /** The bearing in degrees, see {@link CameraViewState.bearingInRadians}. */
-  readonly bearing: number;
-  /** The roll in degrees, see {@link CameraViewState.rollInRadians}. */
-  readonly roll: number;
-  /** The vertical field of view in degrees, see {@link CameraViewState.fovInRadians}. */
-  readonly fov: number;
-  /** The screen point the camera looks at: the middle of the area inside the padding. */
-  readonly centerPoint: Point$1;
-};
-/** The values every kind of {@link ProjectedCamera} has. */
-type ProjectedCameraFields = CameraMetrics & {
-  /** The distance from the camera to its near clipping plane, in the projection's units. */
-  readonly nearZ: number;
-  /** The distance from the camera to its far clipping plane, in the projection's units. */
-  readonly farZ: number;
-  /** From camera space to clip space. */
-  readonly projectionMatrix: mat4;
-  /** From the projection's world space to clip space: world pixels on mercator, the unit sphere on the globe. */
-  readonly modelViewProjectionMatrix: mat4;
-  /** From clip space to camera space. */
-  readonly inverseProjectionMatrix: mat4;
-  /** The camera's position in the projection's world space. */
-  readonly cameraPosition: vec3;
-  /** The plane that clips the far side of the globe, or null on mercator. */
-  readonly clippingPlane: vec4 | null;
-};
-/** @internal A {@link ProjectedCamera} on mercator, or on a registered planar CRS. */
-type MercatorProjectedCamera = ProjectedCameraFields & {
-  readonly projection: "mercator";
-  /** From mercator coordinates, 0..1 from the northwest corner, to clip space. */
-  readonly mercatorMatrix: mat4;
-  /** From clip space to world pixels. */
-  readonly inverseModelViewProjectionMatrix: mat4;
-  /** The model view projection matrix moved onto the pixel grid, so raster tiles draw sharp. */
-  readonly alignedModelViewProjectionMatrix: mat4;
-  /** From world pixels on the ground to screen pixels. */
-  readonly pixelMatrix: mat4;
-  /** From world pixels at an elevation to screen pixels. */
-  readonly pixelMatrix3D: mat4;
-  /** From screen pixels to world pixels on the ground. */
-  readonly pixelMatrixInverse: mat4;
-  /** The model view projection matrix with its near plane at the center, for the depth of the fog. */
-  readonly fogMatrix: mat4;
-};
-/** @internal A {@link ProjectedCamera} on the vertical perspective: a globe seen from a point in space. */
-type VerticalPerspectiveProjectedCamera = ProjectedCameraFields & {
-  readonly projection: "vertical-perspective";
-  /** The model view projection matrix as 32 bit floats, which the shaders take. */
-  readonly modelViewProjectionMatrix32f: Mat4f32;
-  /** From clip space to the unit sphere's space. */
-  readonly inverseModelViewProjectionMatrix: mat4;
-  readonly clippingPlane: vec4;
-  /** The camera's view volume in the unit sphere's space, which tile selection tests tiles against. */
-  readonly frustum: Frustum;
-};
-/**
- * @internal
- * A {@link ProjectedCamera} on the globe, which draws with the vertical perspective at low zoom and turns into
- * mercator as it zooms in. It holds the camera projected both ways; its own matrices are those of the one it draws
- * with, the vertical perspective while `globeness` is above 0.
- */
-type GlobeProjectedCamera = ProjectedCameraFields & {
-  readonly projection: "globe";
-  /** How far the globe has turned from mercator, at 0, into the vertical perspective, at 1. */
-  readonly globeness: number;
-  readonly mercator: MercatorProjectedCamera;
-  readonly verticalPerspective: VerticalPerspectiveProjectedCamera;
-};
 type TileResult = {
   tile: Tile;
   tileID: OverscaledTileID;
@@ -4442,6 +4532,8 @@ declare class TileManager extends Evented<SourceEventType> {
    * Set tiles to be retained on update of the source. For ideal tiles that do not have data, retain their loaded
    * children so they can be displayed as substitutes pending load of each ideal tile (to reduce flickering).
    * If no loaded children are available, fallback to seeking loaded parents as an alternative substitute.
+   * Parents in the out-of-view cache count too, since that cache only holds tiles with data. When zooming out,
+   * the parents are rarely in view.
    */
   _updateRetainedTiles(idealTileIDs: OverscaledTileID[], zoom: number): Record<string, OverscaledTileID>;
   /**
@@ -4924,6 +5016,13 @@ interface Projection {
   get transitionState(): number;
   /**
    * @internal
+   * The transition state the projection has at a zoom, which {@link transitionState} reads once the map draws a frame
+   * at that zoom.
+   * @param zoom - the zoom
+   */
+  getTransitionStateForZoom(zoom: number): number;
+  /**
+   * @internal
    * Cleans up any resources the projection created, especially GPU buffers.
    */
   destroy(): void;
@@ -4974,7 +5073,7 @@ declare class SymbolStyleLayer extends StyleLayer {
   queryRadius(): number;
   queryIntersectsFeature(): boolean;
   _setPaintOverrides(): void;
-  _handleOverridablePaintPropertyUpdate<T, R>(name: string, oldValue: PropertyValue<T, R>, newValue: PropertyValue<T, R>): boolean;
+  _paintPropertyRequiresRelayout<T, R>(name: string, oldValue: PropertyValue<T, R>, newValue: PropertyValue<T, R>): boolean;
   static hasPaintOverride(layout: PossiblyEvaluated<SymbolLayoutProps, SymbolLayoutPropsPossiblyEvaluated>, propertyName: string): boolean;
 }
 /**
@@ -5379,6 +5478,13 @@ declare class Placement {
   symbolClip: SymbolClip | null;
   constructor(projectedCamera: ProjectedCamera, terrain: Terrain, fadeDuration: number, crossSourceCollisions: boolean, prevPlacement?: Placement, isolatedCollisionLayers?: ReadonlySet<string>);
   private _getTerrainElevationFunc;
+  /**
+   * Whether a symbol passes its layer's filter for the current pitch and bearing.
+   *
+   * Such a filter can't be applied when the tile is built, since the camera keeps moving, so it runs here on every
+   * placement instead. Zoom is still the tile's zoom, as for any other filter.
+   */
+  private _passesCameraFilter;
   getBucketParts(results: BucketPart[], styleLayer: StyleLayer, tile: Tile, sortAcrossTiles: boolean): void;
   attemptAnchorPlacement(textAnchorOffset: TextAnchorOffset, textBox: SingleCollisionBox, width: number, height: number, textBoxScale: number, rotateWithMap: boolean, pitchWithMap: boolean, textPixelRatio: number, tileID: OverscaledTileID, unwrappedTileID: UnwrappedTileID, collisionGroup: CollisionGroup, textOverlapMode: OverlapMode, symbolInstance: SymbolInstance, bucket: SymbolBucket, orientation: number, translationText: [number, number], translationIcon: [number, number], iconBox?: SingleCollisionBox | null, getElevation?: GetElevation, simpleProjectionMatrix?: mat4, heightOffset?: number, heightAnchorGround?: boolean): {
     shift: Point$1;
@@ -5437,6 +5543,200 @@ declare class Placement {
  * Mercator in, clip out: x and y in 0-1 world units and z in mercator units (metres times `perMetre`).
  */
 type Mat4 = Float64Array;
+type SetStateInternal<T> = {
+  _(partial: T | Partial<T> | {
+    _(state: T): T | Partial<T>;
+  }['_'], replace?: false): void;
+  _(state: T | {
+    _(state: T): T;
+  }['_'], replace: true): void;
+}['_'];
+interface StoreApi<T> {
+  setState: SetStateInternal<T>;
+  getState: () => T;
+  getInitialState: () => T;
+  subscribe: (listener: (state: T, prevState: T) => void) => () => void;
+}
+/**
+ * @internal
+ * The projection a camera is projected with: mercator, which also places a registered planar CRS; the vertical
+ * perspective, a globe seen from a point in space; or the globe, which draws with the vertical perspective at low zoom
+ * and turns into mercator as it zooms in.
+ */
+type CameraProjectionKind = "mercator" | "vertical-perspective" | "globe";
+/**
+ * @internal
+ * What a camera's view state is projected and constrained with: the projection and how far a globe has turned into
+ * the vertical perspective, which are data the camera's state holds, and the lng/lat to world coordinate mapping and
+ * the constrain the map was given, which the camera holds but does not own. See `Camera.context`.
+ */
+type CameraContext = {
+  readonly projection: CameraProjectionKind;
+  /** How far a globe is between mercator, at 0, and the vertical perspective, at 1. Other projections ignore it. */
+  readonly projectionTransition: number;
+  /** The camera's lng/lat to world coordinate mapping: mercator's own, or that of a registered planar CRS. */
+  readonly worldCoordinateHelper: WorldCoordinateHelper;
+  /** The function the map was given to constrain the camera with instead of the projection's own, or null. */
+  readonly constrainOverride: TransformConstrainFunction | null;
+};
+/** Who holds the center elevation: a gesture, or an animation with `freezeElevation`. */
+type ElevationHolder = "gesture" | "animation";
+/**
+ * Where a hold stands with the DEM data under the center:
+ * - `loaded`: the tile under the center had its DEM data when the hold started, so the hold keeps its elevation.
+ * - `awaiting`: no DEM data under the center yet, from the start or since a terrain change left none there; the
+ * hold follows the terrain drawn there, see {@link takeDrawnElevation}.
+ * - `taken`: the hold waited and then took the elevation of the tile's own DEM data. Unlike `loaded`, the elevation
+ * came during the hold, so the end keeps the zoom where that data is missing again, see
+ * {@link Camera.putCenterBackOnTerrain}.
+ */
+type DEMHoldState = "loaded" | "awaiting" | "taken";
+/**
+ * A movement's hold on the center elevation: the frames of a gesture or of an animation with `freezeElevation` leave
+ * the proposed elevation where it is, so the camera does not bob over the terrain, and the end puts the center back
+ * onto the terrain, see {@link Camera.releaseElevation}.
+ */
+type HeldCenterElevation = {
+  rule: "held";
+  holder: ElevationHolder;
+  dem: DEMHoldState;
+  /**
+   * Whether the camera is lifted far enough that the drawn terrain stays below where the center would sit at maxZoom,
+   * see {@link Camera._terrainHeightAboveMaxZoomForCenter}: from the start of a hold that starts with the terrain
+   * below that point, as on the ground at rest, or from the first frame the terrain is below it. A hold that starts
+   * with the terrain above it, as behind a crest, leaves the terrain there.
+   */
+  keepsTerrainBelowMaxZoomForCenter: boolean;
+};
+/**
+ * How the proposed center elevation follows the terrain while the center is clamped to the ground:
+ * - `ground`: the center sits on the terrain, keeping the elevation it has while the DEM data under it loads.
+ * - `held`: a movement holds it, see {@link HeldCenterElevation}.
+ * - `eased`: an animation eases it to the terrain under the center it ends on.
+ *
+ * Without terrain the center is drawn at sea level whatever the rule, and the proposed elevation is left for the
+ * terrain to come back to.
+ */
+type CenterElevationRule = {
+  rule: "ground";
+} | {
+  rule: "eased";
+} | HeldCenterElevation;
+/**
+ * @internal
+ * The state of a {@link Camera}, as immutable plain data, held in the `camera` field of the map's state. Only the
+ * actions below change it, each through {@link applyAction}, which leaves the state before it as it was.
+ *
+ * It holds what the camera the map is drawn with is derived from, not that camera itself, see `Camera.renderedState`.
+ * What the camera works with but does not own, such as its projection, the constrain it was given and the terrain, is
+ * handed to the actions that need it.
+ */
+type CameraState = {
+  /**
+   * The camera's view as API calls and movements set it, before the corrections it is drawn with. At rest it is the
+   * view; during a movement it is what the movement asks for, which each of its frames goes on from, see
+   * {@link motion}.
+   */
+  readonly view: CameraViewState;
+  /** Whether a movement is under way, and what `transformCameraUpdate` made of it. */
+  readonly motion: CameraMotionState;
+  /** How the camera's center elevation follows the terrain. */
+  readonly centerElevation: CenterElevationRule;
+  /**
+   * Counts the changes of the terrain the camera is drawn over: DEM data landing, terrain set or removed. The terrain
+   * is not data the state can hold, and the rendered camera depends on it, so it is derived again on every change of
+   * this count.
+   */
+  readonly terrainRevision: number;
+  /** The projection the camera is projected with, see {@link CameraProjectionKind}. */
+  readonly projection: CameraProjectionKind;
+  /**
+   * How far a globe is between mercator, at 0, and the vertical perspective, at 1, at the camera's zoom. The map sets
+   * it whenever the zoom changes, so a camera is checked in the projection it will be drawn with before the next
+   * frame, and again for each frame it draws. Other projections do not read it.
+   */
+  readonly projectionTransition: number;
+};
+/**
+ * @internal
+ * The movement of a camera. A movement runs from its first change to its `moveend`: a gesture, an animation or an API
+ * call. During it the camera is a proposal, drawn with the corrections that keep it out of the terrain and with its
+ * adjustment, and its end makes the camera it drew the camera, see {@link endMovement}.
+ */
+type CameraMotionState = {
+  /** Whether a movement is under way. */
+  readonly moving: boolean;
+  /**
+   * What `transformCameraUpdate` made of the movement's camera, as the fields it returned, which the rendered camera
+   * applies. Null at rest and without a callback.
+   */
+  readonly adjustment: CameraAdjustment | null;
+};
+/** @internal The camera fields `transformCameraUpdate` sets, see {@link CameraMotionState.adjustment}. */
+type CameraAdjustment = Readonly<{
+  center?: LngLat;
+  zoom?: number;
+  roll?: number;
+  pitch?: number;
+  bearing?: number;
+  elevation?: number;
+}>;
+/**
+ * @internal
+ * The state of the map's {@link Style}, held in the `style` field of the map's state: what a style is rebuilt from
+ * once the WebGL context or the workers are lost. The style records what it loads from, and the map's
+ * `_createStyleSnapshot` replaces that with a snapshot of the style.
+ */
+type StyleState = {
+  /**
+   * The URL or object the style last started loading from, or its serialized form once a snapshot
+   * was taken of a loaded style. A style serializes to nothing until it has loaded, so one lost before then loads
+   * again from where it started. Null until a style starts loading.
+   */
+  readonly definition: StyleSpecification | string | null;
+  /**
+   * The options the style was created and loaded with, so that loading it again goes through the same
+   * `transformStyle` and validation.
+   */
+  readonly options: StyleSwapOptions & StyleOptions;
+  /**
+   * Copies of the style's images, taken with the snapshot. They are not plain data: an image added with
+   * `addImage` keeps its `StyleImageInterface`, which a rebuilt style is handed back as it is.
+   */
+  readonly images: Record<string, StyleImage>;
+};
+/**
+ * @internal
+ * The state of a {@link Map}, as immutable plain data, held in its {@link MapStore}. Each part of the map keeps its
+ * state in a field of its own.
+ */
+type MapState = {
+  /** The state of the map's camera, see `Camera`. */
+  readonly camera: CameraState;
+  /** The state of the map's style, see `Style`, which the map also writes when it snapshots the style. */
+  readonly style: StyleState;
+  /** The state of the map's terrain, see `TerrainTileManager`. */
+  readonly terrain: TerrainState;
+  /**
+   * Whether the WebGL context was lost under a style, which the map rebuilds from {@link MapState.style} once the
+   * context is restored. The map changes it, and a style set while the context is lost leaves it as it is.
+   */
+  readonly styleLostWithContext: boolean;
+};
+/**
+ * @internal
+ * The store that holds a {@link MapState}. Its listeners hear of every change of the whole state; a part of the map
+ * that only follows its own field subscribes with {@link subscribeToSlice}.
+ */
+type MapStore = StoreApi<MapState>;
+/**
+ * @internal
+ * The state of the map's terrain, as plain data, in the `terrain` field of its {@link MapState}.
+ */
+type TerrainState = {
+  /** Goes up by one each time a DEM tile of the terrain's source loads, see {@link TerrainTileManager.onDEMTileLoaded}. */
+  readonly demRevision: number;
+};
 /**
  * @internal
  * This class is a helper for the Terrain-class, it:
@@ -5492,7 +5792,11 @@ declare class TerrainTileManager extends Evented {
    * used to determine whether the depth framebuffer needs updating
    */
   _lastTilesetChange: number;
-  constructor(tileManager: TileManager);
+  /**
+   * The map's store, in whose `terrain` field the tile manager keeps the terrain's state, see {@link TerrainState}.
+   */
+  private readonly _store;
+  constructor(tileManager: TileManager, store: MapStore);
   destruct(): void;
   getSource(): Source;
   /**
@@ -5511,6 +5815,12 @@ declare class TerrainTileManager extends Evented {
    * Release the A RTT objects for all tiles.
    */
   releaseAllRTT(): void;
+  /**
+   * Raises the terrain's DEM revision in the map's store when a DEM tile of its source has loaded, see
+   * {@link TerrainState.demRevision}, so that what reads the terrain's elevations, such as the camera, follows the new
+   * data. The map calls it after {@link Terrain.resetElevationCache}, so the elevations are read afresh.
+   */
+  onDEMTileLoaded(): void;
   /**
    * get a list of tiles, which are loaded and should be rendered in the current scene
    * @returns the renderable tiles
@@ -5723,7 +6033,6 @@ type FillExtrusionLayoutPropsPossiblyEvaluated = {
 };
 type FillExtrusionPaintProps = {
   "fill-extrusion-opacity": DataDrivenProperty<number>;
-  "fill-extrusion-layer-opacity": DataConstantProperty<number>;
   "fill-extrusion-color": DataDrivenProperty<Color>;
   "fill-extrusion-translate": DataConstantProperty<[number, number]>;
   "fill-extrusion-translate-anchor": DataConstantProperty<"map" | "viewport">;
@@ -5738,7 +6047,6 @@ type FillExtrusionPaintProps = {
 };
 type FillExtrusionPaintPropsPossiblyEvaluated = {
   "fill-extrusion-opacity": PossiblyEvaluatedPropertyValue<number>;
-  "fill-extrusion-layer-opacity": number;
   "fill-extrusion-color": PossiblyEvaluatedPropertyValue<Color>;
   "fill-extrusion-translate": [number, number];
   "fill-extrusion-translate-anchor": "map" | "viewport";
@@ -5989,8 +6297,11 @@ declare class Shading {
   destroy(): void;
 }
 type RenderPass = "offscreen" | "opaque" | "translucent";
-/** Which part of an elevated line to draw: under the terrain at its place in the style, or over it once the 3D layers are drawn. */
-type ElevatedPass = "underground" | "overground";
+/**
+ * Which part of an elevated line to draw: under the terrain at its place in the style, or over it once the 3D layers
+ * are drawn. `occluded` draws, for any line with a `line-occlusion-opacity`, the parts the 3D features hide.
+ */
+type ElevatedPass = "underground" | "overground" | "occluded";
 /** The code a projection adds to every shader, and the name that tells its programs apart. */
 type ProjectionShaderVariant = {
   readonly name: string;
@@ -6170,42 +6481,6 @@ declare class ProgramCache {
 }
 declare function drawSymbols(painter: Painter, tileManager: TileManager, layer: SymbolStyleLayer, coords: OverscaledTileID[], frameRenderContext: FrameRenderContext): void;
 declare function drawCircles(tileManager: TileManager, layer: CircleStyleLayer, coords: OverscaledTileID[], frameRenderContext: FrameRenderContext): void;
-declare class HeatmapBucket extends CircleBucket<HeatmapStyleLayer> {
-  layers: HeatmapStyleLayer[];
-}
-type HeatmapPaintProps = {
-  "heatmap-radius": DataDrivenProperty<number>;
-  "heatmap-weight": DataDrivenProperty<number>;
-  "heatmap-intensity": DataConstantProperty<number>;
-  "heatmap-color": ColorRampProperty;
-  "heatmap-opacity": DataConstantProperty<number>;
-};
-type HeatmapPaintPropsPossiblyEvaluated = {
-  "heatmap-radius": PossiblyEvaluatedPropertyValue<number>;
-  "heatmap-weight": PossiblyEvaluatedPropertyValue<number>;
-  "heatmap-intensity": number;
-  "heatmap-color": ColorRampProperty;
-  "heatmap-opacity": number;
-};
-/**
- * A style layer that defines a heatmap
- */
-declare class HeatmapStyleLayer extends StyleLayer {
-  heatmapFbos: Map<string, Framebuffer>;
-  colorRamp: RGBAImage;
-  colorRampTexture: Texture;
-  _transitionablePaint: Transitionable<HeatmapPaintProps>;
-  _transitioningPaint: Transitioning<HeatmapPaintProps>;
-  paint: PossiblyEvaluated<HeatmapPaintProps, HeatmapPaintPropsPossiblyEvaluated>;
-  createBucket(options: any): HeatmapBucket;
-  constructor(layer: LayerSpecification, globalState: Record<string, any>);
-  _handleSpecialPaintPropertyUpdate(name: string): void;
-  _updateColorRamp(): void;
-  resize(): void;
-  queryRadius(bucket: Bucket): number;
-  queryIntersectsFeature({ queryGeometry, feature, featureState, geometry, projectedCamera, pixelsToTileUnits, unwrappedTileID, getElevation }: QueryIntersectsFeatureParams): boolean;
-  hasOffscreenPass(): boolean;
-}
 declare function drawHeatmap(painter: Painter, tileManager: TileManager, layer: HeatmapStyleLayer, tileIDs: OverscaledTileID[], frameRenderContext: FrameRenderContext): void;
 /**
  * A stretch of a line off the ground: points on the line, in tile units, with their heights in metres, above
@@ -6276,6 +6551,8 @@ declare class LineBucket implements Bucket {
   offsetProgress: number;
   offsetValue: number;
   elevated: boolean;
+  /** Whether a layer draws the parts of the line 3D features hide, which under terrain are found off the drape. */
+  occluded: boolean;
   elevationRuns: ElevationRun[];
   vertexHeight: number;
   vertexGround: number;
@@ -6283,6 +6560,14 @@ declare class LineBucket implements Bucket {
   tangentY: number;
   constructor(options: BucketParameters<LineStyleLayer>);
   populate(features: IndexedFeature[], options: PopulateParameters, canonical: CanonicalTileID): void;
+  /**
+   * Adds a feature to the bucket, or to the features waiting for their pattern or dash, and to the feature
+   * index.
+   *
+   * Without a sort key, {@link populate} calls it as soon as a feature is read, so that its geometry can be
+   * garbage collected without waiting for the rest of the layer.
+   */
+  private addBucketFeature;
   update(states: FeatureStates, vtLayer: VectorTileLayerLike, imagePositions: {
     [_: string]: ImagePosition;
   }, dashPositions: {
@@ -6342,6 +6627,12 @@ declare class LineBucket implements Bucket {
    */
   addOffsetDistances(start: number): void;
   private hasLineDasharray;
+  /**
+   * Adds the dash patterns that each layer with a data-driven `line-dasharray` needs for this feature.
+   *
+   * When the expression fails for a feature, it falls back to the property default, which is null for
+   * `line-dasharray`. Those features get {@link DEFAULT_DASHARRAY}.
+   */
   private addLineDashDependencies;
 }
 type LineLayoutProps = {
@@ -6376,6 +6667,7 @@ type LinePaintProps = {
   "line-dasharray": CrossFadedDataDrivenProperty<number[]>;
   "line-pattern": CrossFadedDataDrivenProperty<ResolvedImage>;
   "line-gradient": ColorRampProperty;
+  "line-occlusion-opacity": DataConstantProperty<number>;
   "line-pitch-alignment": DataConstantProperty<"map" | "viewport">;
   "line-depth-occlusion-factor": DataConstantProperty<number>;
 };
@@ -6393,6 +6685,7 @@ type LinePaintPropsPossiblyEvaluated = {
   "line-dasharray": PossiblyEvaluatedPropertyValue<CrossFaded<number[]>>;
   "line-pattern": PossiblyEvaluatedPropertyValue<CrossFaded<ResolvedImage>>;
   "line-gradient": ColorRampProperty;
+  "line-occlusion-opacity": number;
   "line-pitch-alignment": "map" | "viewport";
   "line-depth-occlusion-factor": number;
 };
@@ -6417,6 +6710,10 @@ declare class LineStyleLayer extends StyleLayer {
   hasVariableOffset(): boolean;
   /** True when a `line-elevation-profile` lifts the line off the terrain, so it is drawn in 3D rather than draped. */
   isElevated(): boolean;
+  /** The opacity the parts of the line hidden behind 3D features are drawn at; 0 when they are not drawn. */
+  occlusionOpacity(): number;
+  /** Rebuilds the tiles when the hidden parts start or stop being drawn, since the bucket is then cut finer. */
+  override _paintPropertyRequiresRelayout<T, R>(name: string, oldValue: PropertyValue<T, R>, newValue: PropertyValue<T, R>): boolean;
   recalculate(parameters: EvaluationParameters, availableImages: string[]): void;
   createBucket(parameters: BucketParameters<any>): LineBucket;
   queryRadius(bucket: Bucket): number;
@@ -6447,6 +6744,13 @@ declare class FillBucket implements Bucket {
   uploaded: boolean;
   constructor(options: BucketParameters<FillStyleLayer>);
   populate(features: IndexedFeature[], options: PopulateParameters, canonical: CanonicalTileID): void;
+  /**
+   * Adds a feature to the bucket, or to the features waiting for their pattern, and to the feature index.
+   *
+   * Without a sort key, {@link populate} calls it as soon as a feature is read, so that its geometry can be
+   * garbage collected without waiting for the rest of the layer.
+   */
+  private addBucketFeature;
   update(states: FeatureStates, vtLayer: VectorTileLayerLike, imagePositions: {
     [_: string]: ImagePosition;
   }): void;
@@ -6499,6 +6803,8 @@ declare class FillStyleLayer extends StyleLayer {
   paint: PossiblyEvaluated<FillPaintProps, FillPaintPropsPossiblyEvaluated>;
   constructor(layer: LayerSpecification, globalState: Record<string, any>);
   recalculate(parameters: EvaluationParameters, availableImages: string[]): void;
+  /** Rebuilds the tiles when `fill-rounded-corner-distance` changes, since the bucket rounds the geometry by it. */
+  override _paintPropertyRequiresRelayout(name: string): boolean;
   createBucket(parameters: BucketParameters<any>): FillBucket;
   queryRadius(): number;
   queryIntersectsFeature({ queryGeometry, geometry, projectedCamera, pixelsToTileUnits }: QueryIntersectsFeatureParams): boolean;
@@ -6958,6 +7264,11 @@ declare function drawCustom(painter: Painter, tileManager: TileManager, layer: C
 declare function drawDepth(painter: Painter, terrain: Terrain, frameRenderContext: FrameRenderContext): void;
 declare function drawSky(mesh: Mesh, frameRenderContext: FrameRenderContext): void;
 declare function drawAtmosphere(mesh: Mesh, frameRenderContext: FrameRenderContext): void;
+/**
+ * Draws the fog over the terrain meshes once, reading the depth buffer written by the terrain drapes and using a
+ * stencil pass so overlapping tile edges are fogged only once.
+ */
+declare function drawFog(terrain: Terrain, opacity: number, frameRenderContext: FrameRenderContext): void;
 type DrawFunctions = {
   symbol: typeof drawSymbols;
   circle: typeof drawCircles;
@@ -6971,6 +7282,7 @@ type DrawFunctions = {
   background: typeof drawBackground;
   sky: typeof drawSky;
   atmosphere: typeof drawAtmosphere;
+  fog: typeof drawFog;
   custom: typeof drawCustom;
   debug: typeof drawDebug;
   debugPadding: typeof drawDebugPadding;
@@ -7657,193 +7969,6 @@ declare class SourceFeatureState {
   initializeTileState(tile: Tile, style: Style): void;
   coalesceChanges(inViewTiles: InViewTiles, style: Style): void;
 }
-type QueryParameters = {
-  scale: number;
-  projectedCamera: ProjectedCamera;
-  /** The world mapping of the projection the camera was projected with, which filters on geometry read. */
-  worldCoordinateHelper: WorldCoordinateHelper;
-  tileSize: number;
-  queryGeometry: Point$1[];
-  cameraQueryGeometry: Point$1[];
-  queryPadding: number;
-  getElevation: GetElevation | undefined;
-  params: {
-    filter?: FilterSpecification;
-    layers?: Set<string> | null;
-    availableImages?: string[];
-    globalState?: Record<string, any>;
-  };
-};
-type QueryResults = {
-  [_: string]: QueryResultsItem[];
-};
-type QueryResultsItem = {
-  featureIndex: number;
-  feature: GeoJSONFeature;
-  intersectionZ?: boolean | number;
-};
-/**
- * An in memory index class to allow fast interaction with features
- */
-declare class FeatureIndex {
-  tileID: OverscaledTileID;
-  x: number;
-  y: number;
-  z: number;
-  grid: TransferableGridIndex;
-  grid3D: TransferableGridIndex;
-  featureIndexArray: FeatureIndexArray;
-  promoteId?: PromoteIdSpecification;
-  encoding: TileEncoding;
-  rawTileData: ArrayBuffer;
-  bucketLayerIDs: string[][];
-  vtLayers: {
-    [_: string]: VectorTileLayerLike;
-  };
-  sourceLayerCoder: DictionaryCoder;
-  constructor(tileID: OverscaledTileID, promoteId?: PromoteIdSpecification | null);
-  insert(feature: VectorTileFeatureLike, geometry: Point$1[][], featureIndex: number, sourceLayerIndex: number, bucketIndex: number, is3D?: boolean): void;
-  loadVTLayers(): {
-    [_: string]: VectorTileLayerLike;
-  };
-  query(args: QueryParameters, styleLayers: {
-    [_: string]: StyleLayer;
-  }, serializedLayers: {
-    [_: string]: any;
-  }, sourceFeatureState: SourceFeatureState): QueryResults;
-  loadMatchingFeature(result: QueryResults, bucketIndex: number, sourceLayerIndex: number, featureIndex: number, filter: FeatureFilter, filterLayerIDs: Set<string> | undefined, availableImages: string[], styleLayers: {
-    [_: string]: StyleLayer;
-  }, serializedLayers: {
-    [_: string]: any;
-  }, worldCoordinateHelper: WorldCoordinateHelper, sourceFeatureState?: SourceFeatureState, intersectionTest?: (feature: VectorTileFeatureLike, styleLayer: StyleLayer, featureState: any, id: string | number | void) => boolean | number): void;
-  lookupSymbolFeatures(symbolFeatureIndexes: number[], serializedLayers: {
-    [_: string]: StyleLayer;
-  }, bucketIndex: number, sourceLayerIndex: number, filterParams: {
-    filterSpec: FilterSpecification;
-    globalState: Record<string, any>;
-    worldCoordinateHelper: WorldCoordinateHelper;
-  }, filterLayerIDs: Set<string> | null, availableImages: string[], styleLayers: {
-    [_: string]: StyleLayer;
-  }): QueryResults;
-  hasLayer(id: string): boolean;
-  getId(feature: VectorTileFeatureLike, sourceLayerId: string): string | number;
-}
-type BucketParameters<Layer extends TypedStyleLayer> = {
-  index: number;
-  layers: Layer[];
-  zoom: number;
-  pixelRatio: number;
-  overscaling: number;
-  collisionBoxArray: CollisionBoxArray;
-  sourceLayerIndex: number;
-  sourceID: string;
-};
-type PopulateParameters = {
-  featureIndex: FeatureIndex;
-  iconDependencies: Record<string, boolean>;
-  patternDependencies: Record<string, boolean>;
-  /**
-   * The glyphs each fontstack is asked for, keyed by grapheme cluster: usually a single character,
-   * but sometimes a letter with the marks written on it, which no single codepoint stands for.
-   * Glyphs are requested separately for each variant.
-   * @example
-   * ```json
-   * {"SomeFontName": {"default": {"a": true, "b": true}}}
-   * ```
-   */
-  glyphDependencies: Record<string, Record<string, Record<string, boolean>>>;
-  dashDependencies: Record<string, {
-    round: boolean;
-    dasharray: number[];
-  }>;
-  availableImages: string[];
-  subdivisionGranularity: SubdivisionGranularitySetting;
-};
-/**
- * The asynchronously loaded tile content a bucket may need to finalize its
- * features. Every image, glyph, and dash entry referenced by the bucket's
- * layers arrives here after the worker has fetched it; pattern maps belong to
- * fill, fill-extrusion, and line buckets, icon maps and glyph maps to symbol
- * buckets.
- */
-type BucketDependencyParameters = {
-  options: PopulateParameters;
-  canonical: CanonicalTileID;
-  glyphMap: GlyphMap;
-  glyphPositions: GlyphPositions;
-  iconMap: GetImagesResponse;
-  iconPositions: Record<string, ImagePosition>;
-  patternMap: GetImagesResponse;
-  patternPositions: Record<string, ImagePosition>;
-  dashPositions: Record<string, DashEntry>;
-  showCollisionBoxes: boolean;
-};
-type IndexedFeature = {
-  feature: VectorTileFeatureLike;
-  id: number | string;
-  index: number;
-  sourceLayerIndex: number;
-};
-type BucketFeature = {
-  index: number;
-  sourceLayerIndex: number;
-  geometry: Point$1[][];
-  properties: any;
-  type: 0 | 1 | 2 | 3;
-  id?: any;
-  readonly patterns: {
-    [_: string]: {
-      "min": string;
-      "mid": string;
-      "max": string;
-    };
-  };
-  readonly dashes?: NonNullable<Feature["dashes"]>;
-  sortKey?: number;
-};
-/**
- * @hidden
- * The `Bucket` interface is the single point of knowledge about turning vector
- * tiles into WebGL buffers.
- *
- * `Bucket` is an abstract interface. An implementation exists for each style layer type.
- * Create a bucket via the `StyleLayer.createBucket` method.
- *
- * The concrete bucket types, using layout options from the style layer,
- * transform feature geometries into vertex and index data for use by the
- * vertex shader.  They also (via `ProgramConfiguration`) use feature
- * properties and the zoom level to populate the attributes needed for
- * data-driven styling.
- *
- * Buckets are designed to be built on a worker thread and then serialized and
- * transferred back to the main thread for rendering.  On the worker side, a
- * bucket's vertex, index, and attribute data is stored in `bucket.arrays: ArrayGroup`.
- * When a bucket's data is serialized and sent back to the main thread,
- * is gets deserialized (using `new Bucket(serializedBucketData)`, with
- * the array data now stored in `bucket.buffers: BufferGroup`. BufferGroups
- * hold the same data as ArrayGroups, but are tuned for consumption by WebGL.
- */
-interface Bucket {
-  layerIds: string[];
-  hasDependencies: boolean;
-  readonly layers: any[];
-  readonly stateDependentLayers: any[];
-  readonly stateDependentLayerIds: string[];
-  populate(features: IndexedFeature[], options: PopulateParameters, canonical: CanonicalTileID): void;
-  addFeatures(parameters: BucketDependencyParameters): void;
-  update(states: FeatureStates, vtLayer: VectorTileLayerLike, imagePositions: {
-    [_: string]: ImagePosition;
-  }, dashPositions: Record<string, DashEntry>): void;
-  isEmpty(): boolean;
-  upload(context: Context): void;
-  uploadPending(): boolean;
-  /**
-   * Release the WebGL resources associated with the buffers. Note that because
-   * buckets are shared between layers having the same layout properties, they
-   * must be destroyed in groups (all buckets for a tile, or all symbol buckets).
-   */
-  destroy(): void;
-}
 /**
  * @internal
  * Circles are represented by two triangles.
@@ -7869,6 +7994,13 @@ declare class CircleBucket<Layer extends CircleStyleLayer | HeatmapStyleLayer> i
   uploaded: boolean;
   constructor(options: BucketParameters<Layer>);
   populate(features: IndexedFeature[], options: PopulateParameters, canonical: CanonicalTileID): void;
+  /**
+   * Adds a feature to the bucket and to the feature index.
+   *
+   * Without a sort key, {@link populate} calls it as soon as a feature is read, so that its geometry can be
+   * garbage collected without waiting for the rest of the layer.
+   */
+  private addBucketFeature;
   update(states: FeatureStates, vtLayer: VectorTileLayerLike, imagePositions: {
     [_: string]: ImagePosition;
   }): void;
@@ -8414,9 +8546,10 @@ declare class Terrain {
   /** Reads the lng/lat to world mapping of the map's projection, which the map can switch while the terrain is on. */
   private readonly _getWorldCoordinateHelper;
   /**
+   * @param store - the map's store, in which the terrain's tile manager keeps the terrain's state
    * @param getWorldCoordinateHelper - reads the lng/lat to world mapping of the map's projection, mercator's by default
    */
-  constructor(painter: Painter, tileManager: TileManager, options: TerrainSpecification, terrainSkirtLength?: "none" | "auto", getWorldCoordinateHelper?: () => WorldCoordinateHelper);
+  constructor(painter: Painter, tileManager: TileManager, options: TerrainSpecification, store: MapStore, terrainSkirtLength?: "none" | "auto", getWorldCoordinateHelper?: () => WorldCoordinateHelper);
   destroy(): void;
   /**
    * Get the elevation-value from original dem-data for a given tile-coordinate.
@@ -9094,6 +9227,7 @@ export declare class GeoJSONSource extends Evented<SourceEventType> implements S
   private _applyDiffToSource;
   /**
    * Get options for use in determining whether to reload a tile based on the modified features.
+   * A geometry without coordinates is on no tile, so it adds no bounds.
    * @param affectedGeometries - The feature geometries affected by the update.
    * @returns A {@link GeoJSONSourceShouldReloadTileOptions} object which contains an array of affected bounds caused by the update.
    */
@@ -10147,6 +10281,11 @@ declare class GlyphManager {
   _fontWeight(fontFamily: string): string;
   destroy(): void;
 }
+/**
+ * Validates a single part of a style, e.g. a source, a filter or a paint property.
+ * The options it takes are the ones assembled by {@link validateAndEmit}.
+ */
+type Validator = (options: any) => readonly ValidationError[];
 declare class Light extends Evented {
   _transitionable: Transitionable<LightProps>;
   _transitioning: Transitioning<LightProps>;
@@ -10155,7 +10294,11 @@ declare class Light extends Evented {
   getLight(): LightSpecification;
   /** The light's values for drawing, as evaluated last. */
   getEvaluated(): LightPropsPossiblyEvaluated;
-  setLight(light: LightSpecification, options?: StyleSetterOptions): void;
+  /**
+   * Validates and applies the light. Returns false, after firing `error`, when
+   * the value was rejected and nothing changed.
+   */
+  setLight(light: LightSpecification, options?: StyleSetterOptions): boolean;
   updateTransitions(parameters: TransitionParameters): void;
   hasTransition(): boolean;
   applyGlobalStateChange(refs: string[], priorGlobalState: Record<string, any>, parameters: TransitionParameters): void;
@@ -10478,7 +10621,9 @@ export declare class Style extends Evented<MapEventType> {
   pauseablePlacement: PauseablePlacement;
   placement: Placement;
   z: number;
-  constructor(map: Map$1, options?: StyleOptions);
+  /** The map's store, in whose `style` field the style keeps its state, see {@link MapState}. */
+  private readonly _store;
+  constructor(map: Map$1, store: MapStore, options?: StyleOptions);
   /**
    * The symbol layers that read a source. Tile managers ask for theirs every frame, so the
    * answer is indexed once per change to the layer set rather than found by a scan of every layer.
@@ -10500,6 +10645,11 @@ export declare class Style extends Evented<MapEventType> {
   _applyGlobalStateChanges(globalStateRefs: string[], priorGlobalState: Record<string, any>): void;
   loadURL(url: string, options?: StyleSwapOptions & StyleSetterOptions, previousStyle?: StyleSpecification): Promise<void>;
   loadJSON(json: StyleSpecification, options?: StyleSetterOptions & StyleSwapOptions, previousStyle?: StyleSpecification): void;
+  /**
+   * Records in the map's state what the style is loading from, see `StyleState.definition`, with the options it
+   * loads with on top of those it was created with.
+   */
+  private _setDefinition;
   loadEmpty(): void;
   /**
    * Loads a style. The global state is set first, since the projection and the layers read it. The projection is
@@ -10656,7 +10806,7 @@ export declare class Style extends Evented<MapEventType> {
    */
   getLayoutProperty<K extends keyof AllLayoutProperties>(layerId: string, name: K): AllLayoutProperties[K] | undefined;
   setPaintProperty<K extends keyof AllPaintProperties>(layerId: string, name: K, value: AllPaintProperties[K], options?: StyleSetterOptions): void;
-  _updatePaintProperty<K extends keyof AllPaintProperties>(layer: StyleLayer, name: K, value: AllPaintProperties[K], options?: StyleSetterOptions): void;
+  _updatePaintProperty<K extends keyof AllPaintProperties>(layer: StyleLayer, name: K, value: AllPaintProperties[K]): void;
   getPaintProperty<K extends keyof AllPaintProperties>(layer: string, name: K): AllPaintProperties[K];
   setFeatureState(target: FeatureIdentifier, state: any): void;
   removeFeatureState(target: FeatureIdentifier, key?: string): void;
@@ -10683,7 +10833,18 @@ export declare class Style extends Evented<MapEventType> {
    */
   private _applyProjection;
   _validate(validate: Validator, key: string, value: any, props: any, options?: StyleSetterOptions): boolean;
+  /**
+   * @internal
+   * Validates a layout or paint property value of a layer, firing what it finds on the layer.
+   * @returns whether validation failed
+   */
+  _validateLayerProperty(layer: StyleLayer, validate: Validator, key: string, name: string, value: unknown, options: StyleSetterOptions): boolean;
   _remove(mapRemoved?: boolean): void;
+  /**
+   * Cancels pending requests and detaches the style from the RTL plugin, the map, and its sources, layers and images.
+   * Shared by `_remove` and `destroy`, so that nothing global keeps the style alive after either.
+   */
+  private _detach;
   _clearSource(id: string): void;
   _reloadSource(id: string): void;
   _updateSources(projectedCamera: ProjectedCamera, worldCoordinateHelper: WorldCoordinateHelper): void;
@@ -10750,11 +10911,122 @@ export declare class Style extends Evented<MapEventType> {
    */
   destroy(): void;
 }
+type BucketParameters<Layer extends TypedStyleLayer> = {
+  index: number;
+  layers: Layer[];
+  zoom: number;
+  pixelRatio: number;
+  overscaling: number;
+  collisionBoxArray: CollisionBoxArray;
+  sourceLayerIndex: number;
+  sourceID: string;
+};
+type PopulateParameters = {
+  featureIndex: FeatureIndex;
+  iconDependencies: Record<string, boolean>;
+  patternDependencies: Record<string, boolean>;
+  /**
+   * The glyphs each fontstack is asked for, keyed by grapheme cluster: usually a single character,
+   * but sometimes a letter with the marks written on it, which no single codepoint stands for.
+   * Glyphs are requested separately for each variant.
+   * @example
+   * ```json
+   * {"SomeFontName": {"default": {"a": true, "b": true}}}
+   * ```
+   */
+  glyphDependencies: Record<string, Record<string, Record<string, boolean>>>;
+  dashDependencies: Record<string, {
+    round: boolean;
+    dasharray: number[];
+  }>;
+  availableImages: string[];
+  subdivisionGranularity: SubdivisionGranularitySetting;
+};
 /**
- * Validates a single part of a style, e.g. a source, a filter or a paint property.
- * The options it takes are the ones assembled by {@link validateAndEmit}.
+ * The asynchronously loaded tile content a bucket may need to finalize its
+ * features. Every image, glyph, and dash entry referenced by the bucket's
+ * layers arrives here after the worker has fetched it; pattern maps belong to
+ * fill, fill-extrusion, and line buckets, icon maps and glyph maps to symbol
+ * buckets.
  */
-type Validator = (options: any) => readonly ValidationError[];
+type BucketDependencyParameters = {
+  options: PopulateParameters;
+  canonical: CanonicalTileID;
+  glyphMap: GlyphMap;
+  glyphPositions: GlyphPositions;
+  iconMap: GetImagesResponse;
+  iconPositions: Record<string, ImagePosition>;
+  patternMap: GetImagesResponse;
+  patternPositions: Record<string, ImagePosition>;
+  dashPositions: Record<string, DashEntry>;
+  showCollisionBoxes: boolean;
+};
+type IndexedFeature = {
+  feature: VectorTileFeatureLike;
+  id: number | string;
+  index: number;
+  sourceLayerIndex: number;
+};
+type BucketFeature = {
+  index: number;
+  sourceLayerIndex: number;
+  geometry: Point$1[][];
+  properties: any;
+  type: 0 | 1 | 2 | 3;
+  id?: any;
+  readonly patterns: {
+    [_: string]: {
+      "min": string;
+      "mid": string;
+      "max": string;
+    };
+  };
+  readonly dashes?: NonNullable<Feature["dashes"]>;
+  sortKey?: number;
+};
+/**
+ * @hidden
+ * The `Bucket` interface is the single point of knowledge about turning vector
+ * tiles into WebGL buffers.
+ *
+ * `Bucket` is an abstract interface. An implementation exists for each style layer type.
+ * Create a bucket via the `StyleLayer.createBucket` method.
+ *
+ * The concrete bucket types, using layout options from the style layer,
+ * transform feature geometries into vertex and index data for use by the
+ * vertex shader.  They also (via `ProgramConfiguration`) use feature
+ * properties and the zoom level to populate the attributes needed for
+ * data-driven styling.
+ *
+ * Buckets are designed to be built on a worker thread and then serialized and
+ * transferred back to the main thread for rendering.  On the worker side, a
+ * bucket's vertex, index, and attribute data is stored in `bucket.arrays: ArrayGroup`.
+ * When a bucket's data is serialized and sent back to the main thread,
+ * is gets deserialized (using `new Bucket(serializedBucketData)`, with
+ * the array data now stored in `bucket.buffers: BufferGroup`. BufferGroups
+ * hold the same data as ArrayGroups, but are tuned for consumption by WebGL.
+ */
+interface Bucket {
+  layerIds: string[];
+  hasDependencies: boolean;
+  readonly layers: any[];
+  readonly stateDependentLayers: any[];
+  readonly stateDependentLayerIds: string[];
+  populate(features: IndexedFeature[], options: PopulateParameters, canonical: CanonicalTileID): void;
+  addFeatures(parameters: BucketDependencyParameters): void;
+  update(states: FeatureStates, vtLayer: VectorTileLayerLike, imagePositions: {
+    [_: string]: ImagePosition;
+  }, dashPositions: Record<string, DashEntry>): void;
+  isEmpty(): boolean;
+  upload(context: Context): void;
+  uploadPending(): boolean;
+  /**
+   * Release the WebGL resources associated with the buffers. Note that because
+   * buckets are shared between layers having the same layout properties, they
+   * must be destroyed in groups (all buckets for a tile, or all symbol buckets).
+   */
+  destroy(): void;
+}
 type PaintPropertyEntry = { [K in keyof AllPaintProperties]: {
   name: K;
   value: AllPaintProperties[K];
@@ -10856,11 +11128,21 @@ declare abstract class StyleLayer extends Evented<ErrorEventType> {
    * This is used to determine if layer visibility needs to be updated when global state property changes.
    */
   getVisibilityAffectingGlobalStateRefs(): Set<string>;
-  setLayoutProperty<K extends keyof AllLayoutProperties>(name: K, value: AllLayoutProperties[K], options?: StyleSetterOptions): void;
+  setLayoutProperty<K extends keyof AllLayoutProperties>(name: K, value: AllLayoutProperties[K]): void;
   getPaintProperty<K extends keyof AllPaintProperties>(name: K): AllPaintProperties[K];
-  setPaintProperty<K extends keyof AllPaintProperties>(name: K, value: AllPaintProperties[K], options?: StyleSetterOptions): boolean;
+  setPaintProperty<K extends keyof AllPaintProperties>(name: K, value: AllPaintProperties[K]): boolean;
   _handleSpecialPaintPropertyUpdate(_: string): void;
-  _handleOverridablePaintPropertyUpdate<T, R>(name: string, oldValue: PropertyValue<T, R>, newValue: PropertyValue<T, R>): boolean;
+  /**
+   * @internal
+   * Whether changing a paint property means the layer's tiles have to be laid out again. `setPaintProperty`
+   * already rebuilds them for data-driven and cross-faded values; a layer overrides this for paint
+   * properties that shape its buckets in other ways. By default no other property does.
+   * @param name - The paint property being changed
+   * @param oldValue - Its value before the change
+   * @param newValue - Its value after the change
+   * @returns `true` to rebuild the layer's tiles
+   */
+  _paintPropertyRequiresRelayout<T, R>(name: string, oldValue: PropertyValue<T, R>, newValue: PropertyValue<T, R>): boolean;
   isHidden(zoom?: number, roundMinZoom?: boolean): boolean;
   updateTransitions(parameters: TransitionParameters): void;
   /** The re-read itself goes through `setPaintProperty`, which also rebuilds colour ramps and relayouts. */
@@ -10869,7 +11151,6 @@ declare abstract class StyleLayer extends Evented<ErrorEventType> {
   recalculateVisibility(): void;
   recalculate(parameters: EvaluationParameters, availableImages: string[]): void;
   serialize(): LayerSpecification;
-  _validate(validate: Validator, key: string, name: string, value: unknown, options?: StyleSetterOptions): boolean;
   is3D(): boolean;
   isTileClipped(): boolean;
   hasOffscreenPass(): boolean;
@@ -10896,6 +11177,7 @@ declare class StyleLayerIndex {
   constructor(layerConfigs?: LayerSpecification[] | null, globalState?: Record<string, any>);
   replace(layerConfigs: LayerSpecification[], globalState?: Record<string, any>): void;
   update(layerConfigs: LayerSpecification[], removedIds: string[], globalState?: Record<string, any>): void;
+  _remove(id: string): void;
 }
 /**
  * @experimental
@@ -11417,158 +11699,6 @@ export declare class Hash {
   _updateHash: () => ReturnType<typeof setTimeout>;
   _isValidHash(hash: string[]): boolean;
 }
-type SetStateInternal<T> = {
-  _(partial: T | Partial<T> | {
-    _(state: T): T | Partial<T>;
-  }['_'], replace?: false): void;
-  _(state: T | {
-    _(state: T): T;
-  }['_'], replace: true): void;
-}['_'];
-interface StoreApi<T> {
-  setState: SetStateInternal<T>;
-  getState: () => T;
-  getInitialState: () => T;
-  subscribe: (listener: (state: T, prevState: T) => void) => () => void;
-}
-/**
- * @internal
- * The projection a camera is projected with: mercator, which also places a registered planar CRS; the vertical
- * perspective, a globe seen from a point in space; or the globe, which draws with the vertical perspective at low zoom
- * and turns into mercator as it zooms in.
- */
-type CameraProjectionKind = "mercator" | "vertical-perspective" | "globe";
-/**
- * @internal
- * What a camera's view state is projected and constrained with: the projection and how far a globe has turned into
- * the vertical perspective, which are data the camera's state holds, and the lng/lat to world coordinate mapping and
- * the constrain the map was given, which the camera holds but does not own. See `Camera.context`.
- */
-type CameraContext = {
-  readonly projection: CameraProjectionKind;
-  /** How far a globe is between mercator, at 0, and the vertical perspective, at 1. Other projections ignore it. */
-  readonly projectionTransition: number;
-  /** The camera's lng/lat to world coordinate mapping: mercator's own, or that of a registered planar CRS. */
-  readonly worldCoordinateHelper: WorldCoordinateHelper;
-  /** The function the map was given to constrain the camera with instead of the projection's own, or null. */
-  readonly constrainOverride: TransformConstrainFunction | null;
-};
-/** Who holds the center elevation: a gesture, or an animation with `freezeElevation`. */
-type ElevationHolder = "gesture" | "animation";
-/**
- * Where a hold stands with the DEM data under the center:
- * - `loaded`: the tile under the center had its DEM data when the hold started, so the hold keeps its elevation.
- * - `awaiting`: no DEM data under the center yet, from the start or since a terrain change left none there; the
- * hold follows the terrain drawn there, see {@link takeDrawnElevation}.
- * - `taken`: the hold waited and then took the elevation of the tile's own DEM data. Unlike `loaded`, the elevation
- * came during the hold, so the end keeps the zoom where that data is missing again, see
- * {@link Camera.putCenterBackOnTerrain}.
- */
-type DEMHoldState = "loaded" | "awaiting" | "taken";
-/**
- * A movement's hold on the center elevation: the frames of a gesture or of an animation with `freezeElevation` leave
- * the proposed elevation where it is, so the camera does not bob over the terrain, and the end puts the center back
- * onto the terrain, see {@link Camera.releaseElevation}.
- */
-type HeldCenterElevation = {
-  rule: "held";
-  holder: ElevationHolder;
-  dem: DEMHoldState;
-  /**
-   * Whether the camera is lifted far enough that the drawn terrain stays below where the center would sit at maxZoom,
-   * see {@link Camera._terrainHeightAboveMaxZoomForCenter}: from the start of a hold that starts with the terrain
-   * below that point, as on the ground at rest, or from the first frame the terrain is below it. A hold that starts
-   * with the terrain above it, as behind a crest, leaves the terrain there.
-   */
-  keepsTerrainBelowMaxZoomForCenter: boolean;
-};
-/**
- * How the proposed center elevation follows the terrain while the center is clamped to the ground:
- * - `ground`: the center sits on the terrain, keeping the elevation it has while the DEM data under it loads.
- * - `held`: a movement holds it, see {@link HeldCenterElevation}.
- * - `eased`: an animation eases it to the terrain under the center it ends on.
- *
- * Without terrain the center is drawn at sea level whatever the rule, and the proposed elevation is left for the
- * terrain to come back to.
- */
-type CenterElevationRule = {
-  rule: "ground";
-} | {
-  rule: "eased";
-} | HeldCenterElevation;
-/**
- * @internal
- * The state of a {@link Camera}, as immutable plain data, held in the `camera` field of the map's state. Only the
- * actions below change it, each through {@link applyAction}, which leaves the state before it as it was.
- *
- * It holds what the camera the map is drawn with is derived from, not that camera itself, see `Camera.renderedState`.
- * What the camera works with but does not own, such as its projection, the constrain it was given and the terrain, is
- * handed to the actions that need it.
- */
-type CameraState = {
-  /**
-   * The camera's view as API calls and movements set it, before the corrections it is drawn with. At rest it is the
-   * view; during a movement it is what the movement asks for, which each of its frames goes on from, see
-   * {@link motion}.
-   */
-  readonly view: CameraViewState;
-  /** Whether a movement is under way, and what `transformCameraUpdate` made of it. */
-  readonly motion: CameraMotionState;
-  /** How the camera's center elevation follows the terrain. */
-  readonly centerElevation: CenterElevationRule;
-  /**
-   * Counts the changes of the terrain the camera is drawn over: DEM data landing, terrain set or removed. The terrain
-   * is not data the state can hold, and the rendered camera depends on it, so it is derived again on every change of
-   * this count.
-   */
-  readonly terrainRevision: number;
-  /** The projection the camera is projected with, see {@link CameraProjectionKind}. */
-  readonly projection: CameraProjectionKind;
-  /**
-   * How far a globe is between mercator, at 0, and the vertical perspective, at 1, which the frame is drawn with.
-   * Other projections do not read it.
-   */
-  readonly projectionTransition: number;
-};
-/**
- * @internal
- * The movement of a camera. A movement runs from its first change to its `moveend`: a gesture, an animation or an API
- * call. During it the camera is a proposal, drawn with the corrections that keep it out of the terrain and with its
- * adjustment, and its end makes the camera it drew the camera, see {@link endMovement}.
- */
-type CameraMotionState = {
-  /** Whether a movement is under way. */
-  readonly moving: boolean;
-  /**
-   * What `transformCameraUpdate` made of the movement's camera, as the fields it returned, which the rendered camera
-   * applies. Null at rest and without a callback.
-   */
-  readonly adjustment: CameraAdjustment | null;
-};
-/** @internal The camera fields `transformCameraUpdate` sets, see {@link CameraMotionState.adjustment}. */
-type CameraAdjustment = Readonly<{
-  center?: LngLat;
-  zoom?: number;
-  roll?: number;
-  pitch?: number;
-  bearing?: number;
-  elevation?: number;
-}>;
-/**
- * @internal
- * The state of a {@link Map}, as immutable plain data, held in its {@link MapStore}. Each part of the map keeps its
- * state in a field of its own, which only that part changes.
- */
-type MapState = {
-  /** The state of the map's camera, see `Camera`. */
-  readonly camera: CameraState;
-};
-/**
- * @internal
- * The store that holds a {@link MapState}. Its listeners hear of every change of the whole state; a part of the map
- * that only follows its own field subscribes with {@link subscribeToSlice}.
- */
-type MapStore = StoreApi<MapState>;
 /** @internal What a frame of a gesture changes, which {@link CameraMotions.rollPitchBearingZoom} and {@link CameraMotions.pan} apply. */
 type MapControlsDeltas = {
   panDelta: Point$1;
@@ -11909,7 +12039,7 @@ declare class Camera extends Evented<MapEventType> {
   /**
    * @internal
    * Hands the camera the map's terrain, or null when the map has none, and brings the center elevation up to date
-   * with it, see {@link Camera.applyTerrainChange}. A hold puts the center back at the 0 a new terrain gives it where
+   * with it, see {@link Camera._applyTerrainChange}. A hold puts the center back at the 0 a new terrain gives it where
    * that terrain has no DEM data under the center yet, and waits for it.
    */
   setTerrain(terrain: Terrain): void;
@@ -11932,7 +12062,7 @@ declare class Camera extends Evented<MapEventType> {
   resize(width: number, height: number, constrain: boolean): void;
   /**
    * @internal
-   * Sets how far a globe is between its projections for the frame, see {@link CameraState.projectionTransition}.
+   * Sets how far a globe is between its projections, see {@link CameraState.projectionTransition}.
    * @param transition - how far the style's projection is between mercator, at 0, and globe, at 1
    */
   setProjectionTransition(transition: number): void;
@@ -12053,6 +12183,8 @@ declare class Camera extends Evented<MapEventType> {
    * @internal
    * Ends a hold on the center elevation and puts the center back onto the terrain, see
    * {@link Camera.putCenterBackOnTerrain}, or onto sea level without terrain, with the center clamped to the ground.
+   * The camera then keeps the raise it is drawn with, see {@link Camera._raiseCameraByPitchAndZoom}, so a movement
+   * that goes on from it, such as a gesture's inertia, starts from the camera as drawn.
    */
   releaseElevation(): void;
   /**
@@ -12067,12 +12199,11 @@ declare class Camera extends Evented<MapEventType> {
    */
   putCenterBackOnTerrain(view: CameraViewState, terrain: Terrain, tookDem: boolean): CameraViewState;
   /**
-   * @internal
    * Applies a change of the terrain under the center (terrain set or removed, a DEM tile landed): the camera's center
    * elevation follows the terrain by its rule, see {@link Camera._followTerrainByRule}, and the rendered camera is
    * derived again. Without terrain the center is drawn at sea level, see {@link Camera._drawnElevation}.
    */
-  applyTerrainChange(): void;
+  private _applyTerrainChange;
   /**
    * @internal
    * Brings the camera up to date with the terrain on a rendered frame. At rest the center follows the terrain under
@@ -12130,8 +12261,7 @@ declare class Camera extends Evented<MapEventType> {
    * Where the camera is inside the terrain, re-solves pitch and zoom so the camera sits above it at the same ground
    * position, still looking at the same center at the same elevation; over mercator terrain high enough that its near
    * clipping plane clears the terrain too. Without terrain the camera is kept above sea level, which only needs
-   * checking where the center elevation is negative or the pitch passes 90 degrees. On a globe the camera is left
-   * where it is.
+   * checking where the center elevation is negative or the pitch passes 90 degrees.
    * @param view - the camera to check
    * @returns `state` while the camera is clear, else the corrected camera
    */
@@ -13825,12 +13955,6 @@ type DelegatedListener = {
   delegates: { [E in keyof MapEventType]?: Delegate<MapEventType[E]>; };
 };
 type Delegate<E extends Event$1 = Event$1> = (e: E) => void;
-type StyleSnapshot = {
-  style: StyleSpecification | null;
-  images: {
-    [_: string]: StyleImage;
-  };
-};
 /**
  * The `Map` object represents the map on your page. It exposes methods
  * and properties that enable you to programmatically change the map,
@@ -13867,8 +13991,11 @@ declare class Map$1 extends Evented<MapEventType> {
   style: Style;
   painter: Painter;
   _camera: Camera;
-  /** The map's state, which the camera and the other parts of the map keep theirs in, see {@link MapState}. */
-  private readonly _store;
+  /**
+   * @internal
+   * The map's state, which the camera and the other parts of the map keep theirs in, see {@link MapState}.
+   */
+  readonly _store: MapStore;
   private _handlerManager;
   private _eventFactory;
   _container: HTMLElement;
@@ -13939,11 +14066,6 @@ declare class Map$1 extends Evented<MapEventType> {
    * image queue throttling handle. To be used later when clean up
    */
   _imageQueueHandle: number;
-  /**
-   * @internal
-   * The style snapshot taken at context loss, held until context restoration rebuilds from it.
-   */
-  _lostContextSnapshot: StyleSnapshot;
   /**
    * The map's {@link ScrollZoomHandler}, which implements zooming in and out with a scroll wheel or trackpad.
    * Find more details and examples using `scrollZoom` in the {@link ScrollZoomHandler} section.
@@ -15425,11 +15547,6 @@ declare class Map$1 extends Evented<MapEventType> {
    */
   getStyleUrl(): string | null;
   /**
-   * @internal
-   * Snapshots the serialized style and cloned images so {@link Map._restoreStyleSnapshot} can rebuild them.
-   */
-  _takeStyleSnapshot(): StyleSnapshot;
-  /**
    * Returns a Boolean indicating whether the map's style is fully loaded.
    *
    * @returns A Boolean indicating whether the style is fully loaded.
@@ -16336,6 +16453,11 @@ declare class Map$1 extends Evented<MapEventType> {
    * When the style's projection is changed (or first set), this function should be called.
    */
   migrateProjection(projection: CameraProjectionKind, worldCoordinateHelper: WorldCoordinateHelper): void;
+  /**
+   * Sets the camera's projection transition to the one the style's projection has at the camera's zoom whenever the
+   * zoom changes, see {@link CameraState.projectionTransition}.
+   */
+  private readonly _updateProjectionTransition;
   _contextLost: (event: WebGLContextEvent) => void;
   _contextRestored: (event: WebGLContextEvent) => void;
   /**
@@ -16348,7 +16470,14 @@ declare class Map$1 extends Evented<MapEventType> {
   /** Warns about the custom layers and layer event listeners a style rebuild cannot restore. */
   private _warnAboutUnrestorableLayers;
   /**
-   * Rebuilds the style from a snapshot taken by {@link Map._takeStyleSnapshot}. A rebuilt style
+   * Writes into the map's state what {@link Map._restoreStyleSnapshot} rebuilds the style from: copies of its images
+   * and, once it has loaded, its serialized form. A serialized style already has `transformStyle` applied, so it is
+   * rebuilt without the options it was loaded with. A style that has not loaded yet serializes to nothing, and keeps
+   * the definition and options it is loading from.
+   */
+  private _createStyleSnapshot;
+  /**
+   * Rebuilds the style from the map's state, as {@link Map._createStyleSnapshot} left it. A rebuilt style
    * starts with empty atlases, so images that render themselves with WebGL owe every atlas a
    * fresh render.
    */
@@ -16551,6 +16680,7 @@ export declare class NavigationControl implements IControl {
   _compass: HTMLButtonElement;
   _compassIcon: HTMLElement;
   _handler: MouseRotateWrapper;
+  _subscriptions: Function[];
   /**
    * @param options - the control's options
    */
@@ -18046,6 +18176,13 @@ export declare class FullscreenControl extends Evented<FullscreenControlEventTyp
   _onFullscreenChange: () => void;
   _handleFullscreenChange(): void;
   _onClickFullscreen: () => void;
+  /**
+   * Exits fullscreen, then right away updates the button, fires `fullscreenend` and restores
+   * cooperative gestures.
+   *
+   * Native fullscreen ends asynchronously, and its `fullscreenchange` event never reaches a control
+   * that is being removed. When the event does arrive, the state already matches and it does nothing.
+   */
   _exitFullscreen(): void;
   _requestFullscreen(): void;
   _togglePseudoFullScreen(): void;

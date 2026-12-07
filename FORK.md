@@ -4,12 +4,19 @@ This document lists every behaviour change the fork makes on top of upstream Map
 
 ## Base, versioning and distribution
 
-- **Upstream base:** tag `v6.20.0`, merged into the fork in `58fbc7490` (`v6.20.0-transit.1-terrain.1`); before that `v6.19.0`, merged in `653b492b5` (`v6.19.0-transit.1-terrain.1`). The fork started from `v6.11.2` (`acb7b722f`); the commit hashes below are the original fork commits on that base, and *Synced to v6.20.0* and *Synced to v6.19.0* say where the code has since moved.
-- **Versions and tags:** `v<upstream>-transit.N-terrain.M`. `transit.N` counted the first round of features (transit lines, line elevation, symbol work, horizon fade; `transit.1` to `transit.18`). `terrain.M` counts the second round, built on `transit.18` (terrain haze, hiding without reload, terrain and extrusion performance, shading; `terrain.1` to `terrain.8`). `package.json` `version` matches the tag.
+- **Upstream base:** tag `v6.21.0`, merged into the fork in `0dab879af` (`v6.21.0-transit.1-terrain.1`); before that `v6.20.0`, merged in `58fbc7490` (`v6.20.0-transit.1-terrain.1`); before that `v6.19.0`, merged in `653b492b5` (`v6.19.0-transit.1-terrain.1`). The fork started from `v6.11.2` (`acb7b722f`); the commit hashes below are the original fork commits on that base, and *Synced to v6.21.0*, *Synced to v6.20.0* and *Synced to v6.19.0* say where the code has since moved.
+- **Versions and tags:** `v<upstream>-transit.N-terrain.M`. `transit.N` counted the first round of features (transit lines, line elevation, symbol work, horizon fade; `transit.1` to `transit.18`). `terrain.M` counts the second round, built on `transit.18` (terrain haze, hiding without reload, terrain and extrusion performance, shading, `line-occlusion-opacity`). `package.json` `version` matches the tag.
 - **`dist/` is committed.** Consumers install from a git tag without a build toolchain, so most features are followed by a "Build dist" or version-bump commit. Those commits carry no source change and are left out below. `package.json` also drops upstream's `prepare: npm run codegen` script for the same reason.
 - **Spec additions** live in `src/style-spec/fork_extensions.ts`. It adds entries to the style-spec `v8` reference object at import time and is imported first by `src/index.ts`, `src/source/worker.ts` and `build/generate-style-code.ts`, so validation, expression parsing and generated property classes all see the new properties. In Native the equivalent is likely editing the spec JSON that drives `scripts/generate-style-code.js` and regenerating the `*_layer_properties` files.
 - **Layer metadata keys** (`parchment:decal`, `parchment:horizon-fade`, `parchment:tile-fade`) are read from the layer's `metadata` object, not from the spec.
 - **Pulled in early from upstream:** `ce10d2208` (bidi support, deprecating the RTL plugin, upstream PR #8343) and `2da49917e` (`font-faces` style property, upstream PR #8237) are upstream commits already contained in `v6.11.2`. They are not fork features and are not documented here.
+
+## Synced to v6.21.0
+
+- **Terrain fog is its own pass (#9141).** Upstream moved the ground fog out of `terrain.fragment.glsl` into `drawFog` (`fog.{vertex,fragment}.glsl`), drawn once over the terrain after the last draped layer. The fork's terrain shader keeps only its own work: relief (`v_relief`), the `SHADING` ground shade, and the terrain haze, `mix(u_fog_color, surface, horizon_fade(1 / gl_FragCoord.w))`. Of the fog uniforms the terrain program keeps `u_fog_color`, for the haze; `terrainUniformValues(eleDelta, sky, relief)`. Upstream's fog is drawn over the haze, where before the haze was laid over the fog.
+- **The terrain takes a slice of the map's store (#9202).** `Terrain` and `TerrainTileManager` take a `MapStore`; `RenderToTexture` still takes the fork's `drapeBeneath`.
+- In the painter's translucent loop, upstream's fog draw comes after the render-to-texture check and before the fork's elevated-line deferral.
+- Two new upstream render tests, `terrain/fog-layer-above-symbol` and `-colored`, differ at the horizon because of the terrain haze, like upstream's other fog tests.
 
 ## Synced to v6.20.0
 
@@ -57,6 +64,7 @@ Render tests that differ from upstream's expected images because of fork behavio
 | Line elevation profiles | layout `line-elevation-profile` (string, data-driven), paint `line-depth-occlusion-factor` (0..1, default 1); attribute `a_elevation` | `d4da4b0d8`, `0e74dcf2f`, `999d1c7bb`, `80f24d716` (globe depth bias) |
 | Datum heights and `line-pitch-alignment` | paint `line-pitch-alignment` (`map`/`viewport`, default `map`); `~` prefix in profiles | `999d1c7bb` |
 | Elevated line draw order / underground pass | none (internal `FrameRenderContext.elevatedPass`) | `cd7a8cfeb`, `331f48e06` |
+| `line-occlusion-opacity` | paint, number 0..1, default 0, transitionable, zoom expressions (Mapbox GL's property) | `v6.21.0-transit.1-terrain.1` |
 | Profile point snapping and run paths | none | `331f48e06`, `c72c06fd7` |
 | `symbol-height-anchor` per feature | `symbol-height-anchor` made data-driven; `a_height_offset` becomes vec2 | `7ccc7e5a2` |
 | Symbol elevation profiles | layout `symbol-elevation-profile` (string, data-driven) | `6b5a779e1` |
@@ -632,6 +640,74 @@ layer-group sort order rather than a loop rewrite). Two draws of one bucket with
 needed; under drawables that is two drawables per tile with different shader variants.
 
 **Commits.** `cd7a8cfeb`, `331f48e06`.
+
+### `line-occlusion-opacity`
+
+**Purpose.** Draw the parts of a line hidden behind 3D features dimmed rather than not at all, as Mapbox GL's property
+of the same name does and as Apple Maps draws a route behind buildings. Parchment sets 0.5 on the guidance route.
+
+**API / style-spec surface.** `fork_extensions.ts`: paint `line-occlusion-opacity`, number, 0..1, default 0,
+`transition: true`, expressions `zoom` (interpolated), `property-type: data-constant`. Not data-driven: it scales a
+whole pass, so it is a uniform, as in Mapbox GL. `LineStyleLayer.occlusionOpacity()` is the value, or 0 for an elevated
+line with `line-depth-occlusion-factor: 0` (never occluded, so nothing is hidden).
+
+**Behaviour.**
+- "Hidden" means a nearer fragment is already in the depth buffer when the pass runs: fill extrusions, 3D custom
+  layers (objects, landmarks, decks) and, with terrain on, the terrain itself. A line behind a hill is drawn dimmed too.
+- Visible parts are drawn exactly as before. The extra pass composites `line colour × line-opacity ×
+  line-occlusion-opacity` over whatever hides the line; over the visible line it would land on the line itself.
+- A flat line *after* the extrusions in the style is drawn over them already (2D layers are not depth tested against
+  3D ones), so nothing of it is hidden and the property changes nothing.
+- Off on the globe (`isRenderingGlobe`): the planet's own depth would count as occluding.
+
+**Draw order** (`painter.ts`, translucent loop). `lastVisible3D` is the last visible `is3D()` layer, with or without
+terrain (`last3D`, used for elevated lines, stays `-1` without terrain). Every visible line layer with
+`occlusionOpacity() > 0` is queued, before the render-to-texture check, so draped lines are queued too. Before each
+layer is drawn (after the render-to-texture check, so a finished drape stack is already on the terrain, and after the
+fog), and once after the loop, the queue is drained of every line `L` with `max(L, lastVisible3D) <` the next layer's
+index: each is drawn with `elevatedPass = 'occluded'` and `currentLayer = L`; without terrain its clipping masks are
+drawn first. So the pass runs once the depth buffer holds every 3D layer and the line itself, after the deferred
+overground lines, and before the next layer (labels stay on top).
+
+**The pass** (`draw_line.ts`, `linePasses` returns `['occluded']`; `lineDepthMode`):
+
+| Case | Defines | Depth | Stencil |
+|---|---|---|---|
+| terrain off | `LINE_OCCLUDED` | `GREATER`, read-only, range `[r, r]`, `r = depthRangeFor3D[1]` | clipping mask |
+| terrain on, elevated line | `LINE_ELEVATION`, `LINE_OVERGROUND`, `LINE_OCCLUDED` (+ `LINE_VIEWPORT`) | `GREATER`, read-only, `depthRangeFor3D` | disabled |
+| terrain on, draped line | `LINE_ELEVATION`, `LINE_GROUND`, `LINE_OCCLUDED` | `GREATER`, read-only, `depthRangeFor3D` | disabled |
+
+- Terrain off: the whole line sits at depth `r`, the far end of the 3D range, so `GREATER` passes only where a 3D
+  feature wrote a nearer depth; 2D layers' depths (opaque fills over the line) lie beyond `r` and never pass.
+- Terrain on: the line is drawn in 3D like an elevated one, depth pulled `ELEVATION_DEPTH_BIAS` (2 m) toward the
+  camera, so the ground or deck under it fails `GREATER` and only what stands in front passes. A draped line uses
+  `LINE_GROUND`: `line_elevation(ground) = ground` (the DEM at the vertex), no `a_elevation`, so buckets without an
+  ext buffer draw too. Underground stretches of an elevated line are discarded (`LINE_OVERGROUND`): they are never
+  hidden.
+- Fragment: after the tile fade, `#ifdef LINE_OCCLUDED fragColor *= u_occlusion_opacity;` in `line`, `line_gradient`,
+  `line_gradient_sdf`, `line_pattern` and `line_sdf`. `u_occlusion_opacity` (float) is declared in
+  `_prelude.fragment.glsl` and is a member of all five line uniform sets (`line_program.ts`; 1 outside the pass).
+- Vertex: `_prelude.vertex.glsl` defines `line_elevation(ground)` under `LINE_ELEVATION`; the six line vertex shaders
+  call it where they computed `a_elevation.x * u_terrain_exaggeration + a_elevation.y * ground`.
+- Opacity: `layer.occlusionOpacity()` at the frame's zoom, through the line's transition.
+
+**Layout.** A draped line drawn in 3D follows the terrain only at its vertices, so `LineBucket` cuts a line whose
+layer has `line-occlusion-opacity > 0` (evaluated at the tile's zoom in the worker) at `max(granularity, 64)` cells per
+tile, as it does an elevated one (`occluded` field). Turning the property on or off re-lays the tiles
+(`LineStyleLayer._paintPropertyRequiresRelayout`); changing a non-zero value does not. No new buffers.
+
+**Tests.** Render tests `line-occlusion-opacity/{default, literal, above-extrusion, zoom-function, line-opacity,
+gradient, terrain, terrain-elevated}`; unit tests in `line_style_layer.test.ts` (relayout only on crossing zero, an
+unoccluded elevated line draws nothing hidden) and `line_elevation.test.ts` (the occluded bucket is cut finely).
+
+**Native porting notes.**
+- Spec: add the property (`paint`, float, default 0, transitionable, data-constant) and regenerate.
+- Render order: wherever the deferred overground lines are drawn (after the last 3D layer group), add a pass for each
+  line layer with a non-zero value, drawn after the last 3D layer and after the line itself, before the next layer.
+  Without terrain native lines take 2D depth like the web; the `[r, r]` depth range is the far end of the 3D range.
+- One more drawable per tile and pass with the `GREATER` depth function and the defines above; the opacity can be a
+  float in the line's per-layer UBO (one value per layer).
+- Subdivide the bucket as for elevated lines when the value is non-zero at layout.
 
 ### Profile point snapping and run paths
 

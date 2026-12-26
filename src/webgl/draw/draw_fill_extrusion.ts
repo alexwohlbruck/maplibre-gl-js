@@ -101,7 +101,9 @@ function drawExtrusionTiles(
         let uniformValues = image ?
             fillExtrusionPatternUniformValues(projectedCamera, frameRenderContext.data.light, shouldUseVerticalGradient, translate, coord, crossfade, tile) :
             fillExtrusionUniformValues(projectedCamera, frameRenderContext.data.light, shouldUseVerticalGradient, translate);
-        if (shading && program.isReady()) {
+        if (shading) {
+            // The driver may finish linking between this check and the one in `draw`, which would then draw without these values.
+            if (!program.isReady()) continue;
             uniformValues = {...uniformValues, ...shading.extrusionUniforms(coord)};
             context.program.set(program.program);
             shading.setWallUniforms(program.program);

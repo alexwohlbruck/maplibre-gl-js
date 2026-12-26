@@ -1835,8 +1835,9 @@ the whole frame.
 - `Program.isReady()`: done programs return `!failedToCreate`. A deferred one queries `COMPLETION_STATUS_KHR`
   (skipped when the context is lost); while that is false it sets `context.programsPending = true` and returns
   false. Once it is true, the closure runs once, which throws on a compile or link error exactly as upstream.
-- `Program.draw` returns early unless `isReady()`. Extrusion drawing calls `isReady()` before setting the shading
-  wall uniforms, which read the program's uniform locations.
+- `Program.draw` returns early unless `isReady()`. Shaded extrusion drawing calls `isReady()` before adding the
+  shading uniforms and skips the tile for this frame when it is false. It must not go on to `draw`: the driver can
+  finish linking between the two checks, and `draw` would then set the shading uniforms from missing values and throw.
 - `Map._render` clears `programsPending` before `painter.render` and treats it as dirty afterwards, so the map
   keeps rendering, and does not fire `idle`, until every program it asked for has linked.
 - Render-to-texture (terrain draping) caches each tile's texture. `_renderStack` notes which tiles were drawn
@@ -1849,6 +1850,7 @@ the whole frame.
 
 **Tests.** `src/webgl/program_cache.test.ts`: a program per fragment chunk. `src/webgl/program.test.ts`: a deferred layer program reads no uniform locations until the driver
 reports the link complete, and sets `programsPending` meanwhile; a clipping-mask program links at once.
+`src/webgl/draw/draw_fill_extrusion.test.ts`: a shaded program that links between the two checks waits for the next frame.
 
 **Native porting notes.** Native compiles shaders through `gfx::ShaderProgramBase` / the backend's program cache
 (likely `gl::ProgramGL::create`, `mtl::ShaderProgram`, `vulkan::ShaderProgram`). Metal and Vulkan already build

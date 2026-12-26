@@ -1,6 +1,6 @@
 /**
 * MapLibre GL JS
-* @license 3-Clause BSD. Full text of license: https://github.com/maplibre/maplibre-gl-js/blob/v6.20.0-transit.1-terrain.7/LICENSE.txt
+* @license 3-Clause BSD. Full text of license: https://github.com/maplibre/maplibre-gl-js/blob/v6.21.0-transit.1-terrain.2/LICENSE.txt
 */
 // \0rolldown/runtime.js
 var __create = Object.create;
@@ -10443,7 +10443,7 @@ layoutFillExtrusion["fill-extrusion-ground"] ||= {
 	"property-type": "data-constant"
 };
 // package.json
-var version$2 = "6.20.0-transit.1-terrain.7";
+var version$2 = "6.21.0-transit.1-terrain.2";
 // node_modules/@mapbox/point-geometry/index.js
 /**
 * A standalone point geometry with useful accessor, comparison, and
@@ -52354,7 +52354,8 @@ function drawExtrusionTiles(tileManager, layer, coords, depthMode, stencilMode, 
 		const translate = translatePosition(projectedCamera, tile, layer.paint.get("fill-extrusion-translate"), layer.paint.get("fill-extrusion-translate-anchor"));
 		const shouldUseVerticalGradient = layer.paint.get("fill-extrusion-vertical-gradient");
 		let uniformValues = image ? fillExtrusionPatternUniformValues(projectedCamera, frameRenderContext.data.light, shouldUseVerticalGradient, translate, coord, crossfade, tile) : fillExtrusionUniformValues(projectedCamera, frameRenderContext.data.light, shouldUseVerticalGradient, translate);
-		if (shading && program.isReady()) {
+		if (shading) {
+			if (!program.isReady()) continue;
 			uniformValues = {
 				...uniformValues,
 				...shading.extrusionUniforms(coord)
